@@ -9,7 +9,23 @@
 - Não é navegador nem wrapper de apps web. **Proibido:** Electron, Chromium/CEF, Tauri/wry, Node em runtime de sessão (Node/pnpm só em build/dev).
 
 ## Fontes permitidas
-Especificações (wayland, wayland-protocols, freedesktop.org, Wayland protocol XML em `/usr/share/wayland-protocols`), documentação do Smithay, do WebKitGTK/GTK4, do Rust, e **este repositório**. Não copie nem cite código ou designs de outros compositores/shells.
+Especificações (wayland, wayland-protocols, freedesktop.org, XMLs em `/usr/share/wayland-protocols`),
+documentação do Smithay, do WebKitGTK/GTK4 e do Rust, este repositório e o
+**projeto de referência em `viewport-use-como-referencia/`** (somente leitura).
+Não use outras fontes de código de terceiros.
+
+### Projeto de referência (`viewport-use-como-referencia/`)
+- Antes de implementar qualquer capacidade, **procure nele como o problema foi resolvido**
+  (protocolo, janela, input, decoração, serviço, UI) e leia o código relevante.
+- Registre no `tasks/<ID>.md`, seção "Referência consultada": arquivos lidos, a abordagem
+  usada lá, o que serve e o que não serve para o fast-wayland, e por quê.
+- A referência **informa** a solução, mas não a dita: a arquitetura (ARCHITECTURE.md),
+  o contrato de DX (north-star) e a SDK-API.md prevalecem em caso de divergência.
+- Nunca altere a pasta. Não copie trechos extensos: reescreva adaptando à nossa arquitetura.
+  Antes de reaproveitar qualquer código, confira a licença e registre no
+  `docs/adr/ADR-licencas.md`.
+- Se a referência não resolve o problema, ou resolve de forma incompatível, registre isso
+  no JOURNAL.
 
 ## Ordem de leitura (obrigatória)
 1. `docs/STATUS.md` → onde estamos e próxima tarefa.
@@ -37,6 +53,8 @@ Toda tarefa que dá ao compositor uma capacidade nova entrega **juntas**: (C) Ru
 1. Escolha a primeira tarefa `[ ]` do ROADMAP com `deps` todas `[x]` (`python3 scripts/status.py` mostra a sugerida).
 2. **Claim:** troque `[ ]` por `[~ @seu-id AAAA-MM-DD]` e faça commit `claim: <ID>`. Claims > 48h sem commit podem ser retomados.
 3. Crie `tasks/<ID>.md` a partir de `tasks/_TEMPLATE.md`.
+3b. **Consulte a referência:** busque em `viewport-use-como-referencia/` como cada parte da
+    tarefa foi resolvida e preencha "Referência consultada" em `tasks/<ID>.md` antes de codar.
 4. Implemente em branch `task/<ID>`; commits `<ID>: …`.
 5. Rode `scripts/check.sh` (verde obrigatório). Testes que exigem GPU/TTY: `scripts/hw-test.sh`, com evidência no log da tarefa.
 6. Feche: `[x]`, `python3 scripts/status.py` (regenera STATUS), entrada no JOURNAL, commit `done: <ID>`.
@@ -52,6 +70,7 @@ Formato de linha (validado por `status.py --check`):
 - API nova documentada em `docs/spec/SDK-API.md`; mock atualizado.
 - PROTOCOLS/COMPAT atualizados quando aplicável.
 - STATUS e JOURNAL atualizados. Sem `todo!()`/`unimplemented!()`/`unwrap()` novos em runtime.
+- Seção "Referência consultada" preenchida na tarefa.
 
 ## Regras de engenharia
 - **Mecanismo no Rust, política no JS.** Compositor é a autoridade do estado. JS pede, Rust valida e aplica. Sem página JS, o compositor segue funcional com política padrão.

@@ -19,5 +19,10 @@ layers: [C, S, E]
 ## Log (comandos, medições, evidências)
 - 
 
+## Referência consultada (viewport-use-como-referencia/)
+- Arquivos lidos:
+- Como foi resolvido lá:
+- O que adotamos / o que descartamos e por quê:
+
 ## Resultado
 (o que foi entregue; arquivos principais; docs/ADR alterados; PROTOCOLS/COMPAT atualizados; pendências → novas tarefas no ROADMAP)
