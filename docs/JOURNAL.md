@@ -3,6 +3,11 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-28 · @kimi · M0-08
+- Terceira tentativa: `target/m0-08-tty/20261128T181216Z-757293/`. Autenticação/master SSH e VT3→VT2→VT3 passaram. DRM abriu NVIDIA RTX 3060 em `/dev/dri/card0`, HDMI-A-1 1920×1080@60, EGL/GLES e libinput; dois quadros KMS foram submetidos e concluídos por VBlank. O retorno automático a VT2 foi o cleanup após falha do runner, não uma saída válida do ensaio.
+- Falha de orquestração: `wait_ready` e `wait_exit` usavam `name` na mesma declaração `local` que o criava, disparando `variável não associada` com `set -u`. Corrigidas as duas atribuições. A simulação também revelou que `>` do compositor podia sobrescrever marcas `>>` do watchdog no mesmo log; ambos agora usam append após truncamento único.
+- Runner completo simulado sem hardware: três sessões, frame/VBlank correlacionado, atalho, SSH sem watchdog, disparo/restauração do watchdog e saídas `0` passaram. `scripts/check.sh` verde. O aceite continua `[!]`: a evidência real ainda não inclui cliente confirmado nem os três encerramentos.
+
+### 2026-11-28 · @kimi · M0-08
 - Segunda tentativa do launcher: `target/m0-08-tty/20261128T180709Z-755613/`. A autenticação interativa não chegou a ocorrer: o OpenSSH acrescentou 16 caracteres ao `ControlPath` e rejeitou o socket com 109 bytes (`unix_listener: ... too long for Unix domain socket`), acima do limite de 108 incluindo NUL. Nenhum DRM foi aberto e nenhum VT foi trocado.
 - Correção: `mktemp -d /tmp/opencode/fw-m0-08.XXXXXXXX` com socket `s`, permissão `0700` e remoção na finalização. O caminho de exemplo com o sufixo interno mede 50 bytes. Sintaxe, `--help`, recusa fora de TTY e `scripts/check.sh` verificados; o aceite continua `[!]` até uma nova execução real completa.
 

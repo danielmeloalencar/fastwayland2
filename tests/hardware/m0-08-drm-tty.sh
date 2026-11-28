@@ -167,9 +167,10 @@ start_case() {
   CURRENT_CONTROL="$EVIDENCE/$name.sock"
   local log="$EVIDENCE/$name.log"
   rm -f "$CURRENT_CONTROL"
+  : >"$log"
   setsid env RUST_LOG=fw_compositor=debug,smithay=info \
     "$BIN" --backend drm --control-socket "$CURRENT_CONTROL" \
-    --command "$CLIENT" --solid >"$log" 2>&1 &
+    --command "$CLIENT" --solid >>"$log" 2>&1 &
   CURRENT_PID=$!
   start_watchdog "$CURRENT_PID" "$CURRENT_CONTROL" "$log"
 }
@@ -191,7 +192,8 @@ client_frame_matches_vblank() {
 }
 
 wait_ready() {
-  local name="$1" log="$EVIDENCE/$name.log"
+  local name="$1"
+  local log="$EVIDENCE/$name.log"
   for _ in $(seq 1 200); do
     if grep -q 'primeiro quadro do cliente confirmado pelo compositor' "$log" \
       && client_frame_matches_vblank "$log"; then
@@ -226,7 +228,8 @@ finish_watchdog() {
 
 CASE_STATUS=''
 wait_exit() {
-  local name="$1" log="$EVIDENCE/$name.log"
+  local name="$1"
+  local log="$EVIDENCE/$name.log"
   local attempts=$(( (WATCHDOG_SECONDS + 15) * 5 ))
   CASE_STATUS=''
   for ((i = 0; i < attempts; i++)); do
