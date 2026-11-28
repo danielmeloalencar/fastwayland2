@@ -3,6 +3,11 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-28 · @kimi · M0-08
+- Quinta tentativa: `target/m0-08-tty/20261128T184013Z-761783/`. Atalho físico e parada por SSH passaram com cliente real correlacionado ao VBlank e saídas `0`; o watchdog não foi alcançado porque a checagem fixa de 0,5s falhou ao reativar VT3 para a terceira sessão. O cleanup restaurou VT2.
+- Incidente de segurança: o usuário viu tela preta, retornou ao login do GNOME e relatou bloqueio temporário de mouse/teclado após entrar. Não restaram processos do ensaio retendo dispositivos de entrada e o journal não forneceu causa conclusiva. Não se afirma causalidade nem segurança validada.
+- Runner corrigido: `activate_vt` confirma `fgconsole` por até 10s; o VT de origem é restaurado por 3s entre as sessões; instruções proíbem interação nesses retornos. Simulação ANSI completa passou, incluindo as duas restaurações intermediárias. M0-08 continua `[!]` até watchdog real e ausência de recorrência do problema de entrada.
+
+### 2026-11-28 · @kimi · M0-08
 - Quarta tentativa: `target/m0-08-tty/20261128T182348Z-759269/`. A tela verde foi o cliente Wayland real, mapeado e confirmado após o callback do VBlank 4. Foram registrados 1.180 VBlanks e 1.177 callbacks de janela; o cleanup restaurou VT2. A sessão desenha, mas o aceite ainda não passou nos encerramentos.
 - Falha de evidência do runner: os códigos ANSI do `tracing` ficam entre `frame` e `=`, portanto `frame=[0-9]+` não casava e `wait_ready` expirou apesar dos eventos corretos. O parser agora remove ANSI, reconhece o log real e rejeita frames divergentes. A instrução do atalho passou a aparecer antes do KMS: tela verde → aguardar 2s → `Ctrl+Alt+Shift+Esc`.
 - Simulação das três sessões novamente verde e `scripts/check.sh` verde. M0-08 permanece `[!]` até uma execução real comprovar atalho, SSH sem watchdog e disparo/restauração do watchdog.

@@ -90,9 +90,22 @@ WATCHDOG_PID=''
 CURRENT_CONTROL=''
 WATCHDOG_SECONDS="${FW_DRM_WATCHDOG_SECONDS:-45}"
 
+activate_vt() {
+  local vt="$1"
+  for _ in $(seq 1 100); do
+    chvt "$vt" 2>/dev/null || true
+    if [[ "$(fgconsole 2>/dev/null || true)" == "$vt" ]]; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "VT_WAITACTIVE falhou para o VT $vt (ativo: $(fgconsole 2>/dev/null || echo desconhecido))" >&2
+  return 1
+}
+
 restore_vt() {
   local origin="$1"
-  if chvt "$RESTORE_VT"; then
+  if activate_vt "$RESTORE_VT"; then
     printf 'vt_restore=ok origin=%s vt=%s\n' "$origin" "$RESTORE_VT" | tee -a "$EVIDENCE/vt-restore.txt"
   else
     printf 'vt_restore=FAIL origin=%s vt=%s\n' "$origin" "$RESTORE_VT" | tee -a "$EVIDENCE/vt-restore.txt" >&2
@@ -161,9 +174,8 @@ start_watchdog() {
 
 start_case() {
   local name="$1"
-  chvt "$TEST_VT"
-  sleep 0.5
-  [[ "$(fgconsole)" == "$TEST_VT" ]] || { echo "não foi possível reativar o VT de teste" >&2; return 1; }
+  activate_vt "$TEST_VT" || { echo "não foi possível reativar o VT de teste" >&2; return 1; }
+  sleep 1
   CURRENT_CONTROL="$EVIDENCE/$name.sock"
   local log="$EVIDENCE/$name.log"
   rm -f "$CURRENT_CONTROL"
@@ -260,7 +272,9 @@ printf 'tty=%s\ntest_vt=%s\nrestore_vt=%s\nssh_target=%s\n' \
 printf '\nA primeira sessão exibirá uma tela verde. Ao vê-la, aguarde dois segundos e\n'
 printf 'pressione fisicamente Ctrl+Alt+Shift+Esc. O watchdog independente encerrará em %ss.\n' \
   "$WATCHDOG_SECONDS"
-sleep 3
+printf 'Entre as sessões, o VT de origem reaparecerá por 3s; não interaja com ele.\n'
+printf 'As duas próximas telas verdes serão encerradas automaticamente por SSH e watchdog.\n'
+sleep 5
 start_case emergency
 wait_ready emergency
 wait_exit emergency
@@ -272,6 +286,8 @@ if grep -Eq 'watchdog disparado|encerramento remoto solicitado' "$EVIDENCE/emerg
   echo "a primeira sessão terminou pelo watchdog/remoto, não pelo atalho" >&2
   exit 1
 fi
+restore_vt between_emergency_ssh
+sleep 3
 
 start_case ssh
 wait_ready ssh
@@ -282,6 +298,8 @@ if grep -q 'watchdog disparado' "$EVIDENCE/ssh.log"; then
   echo "o caso SSH foi satisfeito pelo watchdog, não pelo SSH" >&2
   exit 1
 fi
+restore_vt between_ssh_watchdog
+sleep 3
 
 start_case watchdog
 wait_ready watchdog
