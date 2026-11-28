@@ -8,7 +8,7 @@ Princípio: **fatias verticais**. SDK e desktop de exemplo crescem junto com o c
 
 ---
 ## M0 — Repositório, ambiente e spikes
-- [ ] M0-01 · Esqueleto do repo: Cargo workspace (crates vazios compiláveis), pnpm workspace (core, react, vue, vanilla, fw-mock, north-star como pacote de typecheck), `rust-toolchain.toml`, `.editorconfig`, licenças [S] · deps: — · aceite: `scripts/check.sh` verde; `pnpm -r typecheck` roda (north-star pode falhar apenas por tipos do SDK ainda ausentes — registrar em stubs `.d.ts` temporários em packages/react)
+- [~ @kimi 2026-11-28] M0-01 · Esqueleto do repo: Cargo workspace (crates vazios compiláveis), pnpm workspace (core, react, vue, vanilla, fw-mock, north-star como pacote de typecheck), `rust-toolchain.toml`, `.editorconfig`, licenças [S] · deps: — · aceite: `scripts/check.sh` verde; `pnpm -r typecheck` roda (north-star pode falhar apenas por tipos do SDK ainda ausentes — registrar em stubs `.d.ts` temporários em packages/react)
 - [ ] M0-02 · Completar scripts: `hw-test.sh` e `conformance.sh` com estrutura real, `status.py` integrado ao `check.sh` · deps: M0-01 · aceite: scripts documentados e executáveis; STATUS regenerado
 - [ ] M0-03 · `bootstrap-trixie.sh` + `fw doctor`: instalar e verificar deps; registrar hardware e versões (WebKitGTK, WPE, Mesa, libinput, wayland-protocols, rustc, Smithay) [C] · deps: M0-01 · aceite: ADR-000-ambiente.md com `apt-cache policy` dos pacotes e inventário de `/usr/share/wayland-protocols`
 - [ ] M0-04 · Spike S1: compositor Smithay mínimo (winit) com xdg-shell abrindo apps GNOME e Qt, teclado+mouse [C] · deps: M0-03 · aceite: gnome-text-editor e kate abertos e focáveis; notas no JOURNAL
