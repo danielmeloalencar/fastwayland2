@@ -34,7 +34,30 @@ FW_HW_TIMEOUT=20m scripts/hw-test.sh
 
 Os binários podem ser substituídos por `FW_COMPOSITOR_BIN`, `FW_TESTCLIENT_BIN` e `FW_SHELL_HOST_BIN`; seus caminhos padrão ficam em `target/debug/`. Os casos M0-05, M0-06 e M0-07 usam os três no backend aninhado: validam, respectivamente, alpha/input, z-order/oclusão/hit-test e 120 transações de geometria com captura quadro a quadro. A M0-07 também faz uma segunda execução sem readback para medir a latência da transação separadamente. `m0-08-control-winit.sh` faz regressão do controle remoto e do socket `0600` sem alegar cobertura DRM.
 
-O caso `m0-08-drm-tty.sh` é destrutivo e retorna **SKIP** sem opt-in. Para executá-lo de uma TTY real e livre, com cliente real e três encerramentos (atalho, SSH e watchdog), use:
+### Launcher guiado M0-08
+
+O caso `m0-08-drm-tty.sh` é destrutivo e retorna **SKIP** sem opt-in. O launcher `test-m0-08-tty.sh` é a forma recomendada: compila só os binários necessários, orienta o ensaio, aplica timeout e gera um pacote de feedback mesmo em falha. Ele não instala pacotes nem roda fora de uma TTY física.
+
+Se ainda não houver SSH no host, prepare-o **antes**, no desktop, e valide o acesso:
+
+```sh
+sudo apt install openssh-server
+sudo systemctl enable --now ssh
+hostname -I
+ssh usuario@IP-deste-computador true
+```
+
+Depois pressione `Ctrl+Alt+F3`, faça login, entre no repositório e execute:
+
+```sh
+scripts/test-m0-08-tty.sh usuario@IP-deste-computador 2
+```
+
+O segundo argumento é o VT do desktop de origem (padrão `2`). Sem argumentos, o launcher pergunta o destino SSH e usa VT2. Na primeira sessão, pressione fisicamente `Ctrl+Alt+Shift+Esc` quando solicitado; a segunda sai por SSH; na terceira, aguarde o watchdog sem pressionar nada. Não alterne VTs manualmente.
+
+Ao terminar, envie `target/m0-08-tty/latest.tar.gz`; o log principal também fica em `target/m0-08-tty/latest/console.log`. Um sucesso completo fornece a evidência necessária para revisar e desbloquear M0-08; uma falha deve ser enviada da mesma forma.
+
+Para automação, a interface inferior continua disponível:
 
 ```sh
 FW_DRM_TTY_TEST=1 \
@@ -43,7 +66,7 @@ FW_DRM_RESTORE_VT=2 \
 scripts/hw-test.sh
 ```
 
-`FW_DRM_RESTORE_VT` deve ser o VT do desktop de origem, diferente da TTY de teste. O runner valida SSH antes de abrir DRM, exige um buffer do cliente confirmado após VBlank, mantém watchdog independente e restaura o VT inclusive no timeout. Um SKIP ou a regressão winit não valida DRM/libinput físico.
+O destino SSH precisa alcançar o mesmo host e checkout. O runner valida SSH e faz round-trip de VT antes de abrir DRM, exige um buffer do cliente confirmado no VBlank do mesmo frame ID, mantém watchdog independente e restaura o VT inclusive no timeout. Um SKIP ou a regressão winit não valida DRM/libinput físico.
 
 **Segurança obrigatória:** antes de uma sessão TTY, mantenha acesso SSH de outra máquina ou o atalho `Ctrl+Alt+Shift+Esc` e watchdog ativos. O runner não substitui essas proteções. Preferir compositor aninhado para testes que não exigem DRM.
 

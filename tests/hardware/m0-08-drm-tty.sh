@@ -44,7 +44,11 @@ ACTIVE_VT="$(fgconsole)"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$FW_DRM_SSH_TARGET")
 "${SSH[@]}" true
 "${SSH[@]}" 'command -v socat >/dev/null'
-echo "ssh_preflight=ok" | tee "$EVIDENCE/ssh-preflight.txt"
+if ! "${SSH[@]}" "test -d '$ROOT' && test -x '$BIN'"; then
+  echo "o destino SSH precisa alcançar ESTE mesmo host e o mesmo checkout/binários" >&2
+  exit 1
+fi
+echo "ssh_preflight=ok same_host=ok" | tee "$EVIDENCE/ssh-preflight.txt"
 
 preflight_vt_restore() {
   if ! chvt "$RESTORE_VT"; then

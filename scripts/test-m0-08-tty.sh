@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Launcher guiado do aceite real M0-08. Não executa fora de uma TTY física.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+usage() {
+  cat <<'EOF'
+Uso:
+  scripts/test-m0-08-tty.sh [usuario@IP-deste-computador] [VT-do-desktop]
+
+Exemplo:
+  scripts/test-m0-08-tty.sh daniel@192.168.1.20 2
+
+Execute depois de entrar em uma TTY livre (por exemplo, Ctrl+Alt+F3).
+Se o destino SSH for omitido, o script pergunta. O VT de restauração padrão é 2.
+O teste alterna VTs, abre três sessões DRM e produz um arquivo de feedback em
+target/m0-08-tty/latest.tar.gz.
+EOF
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  usage
+  exit 0
+fi
+if [[ $# -gt 2 ]]; then
+  usage >&2
+  exit 2
+fi
+
+TTY_DEVICE="$(tty 2>/dev/null || true)"
+if [[ ! "$TTY_DEVICE" =~ ^/dev/tty[0-9]+$ ]]; then
+  cat >&2 <<'EOF'
+Este launcher só pode ser executado em uma TTY física livre.
+1. No desktop, configure e valide o SSH deste computador.
+2. Pressione Ctrl+Alt+F3 e faça login.
+3. Vá até o repositório e execute, por exemplo:
+   scripts/test-m0-08-tty.sh daniel@192.168.1.20 2
+Use --help para mais detalhes. Nada foi alterado nem nenhum VT foi trocado.
+EOF
+  exit 1
+fi
+
+for command in cargo ssh socat setsid chvt fgconsole timeout tar; do
+  command -v "$command" >/dev/null || {
+    echo "dependência ausente: $command" >&2
+    exit 1
+  }
+done
+
+SSH_TARGET="${1:-${FW_DRM_SSH_TARGET:-}}"
+RESTORE_VT="${2:-${FW_DRM_RESTORE_VT:-2}}"
+if [[ -z "$SSH_TARGET" ]]; then
+  read -r -p "Destino SSH DESTE computador (ex.: $(id -un)@192.168.1.20): " SSH_TARGET
+fi
+if [[ -z "$SSH_TARGET" ]]; then
+  echo "é necessário informar um destino SSH válido" >&2
+  exit 2
+fi
+if [[ ! "$RESTORE_VT" =~ ^[0-9]+$ ]]; then
+  echo "o VT do desktop deve ser numérico, por exemplo 2" >&2
+  exit 2
+fi
+
+RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+RUN_ROOT="$ROOT/target/m0-08-tty"
+RUN_DIR="$RUN_ROOT/$RUN_ID"
+ARCHIVE="$RUN_ROOT/$RUN_ID.tar.gz"
+RESULT="$RUN_DIR/m0-08-drm-tty/result.txt"
+mkdir -p "$RUN_DIR"
+chmod 0700 "$RUN_DIR"
+
+finalize() {
+  local status=$?
+  trap - EXIT INT TERM
+  set +e
+  [[ "$status" -ne 0 || -f "$RESULT" ]] || status=1
+  tar -czf "$ARCHIVE" -C "$RUN_ROOT" "$RUN_ID" || status=1
+  ln -sfnT "$RUN_ID" "$RUN_ROOT/latest" || status=1
+  ln -sfnT "$RUN_ID.tar.gz" "$RUN_ROOT/latest.tar.gz" || status=1
+  printf '\n============================================================\n'
+  if [[ "$status" -eq 0 && -f "$RESULT" ]]; then
+    echo "M0-08: ENSAIO TTY PASSOU. Envie as evidências para revisão e desbloqueio."
+    cat "$RESULT"
+  else
+    echo "M0-08: ensaio não passou (status $status). A tarefa continua bloqueada."
+    echo "Envie as evidências mesmo assim; elas mostram onde corrigir."
+  fi
+  echo "Arquivo para feedback: $RUN_ROOT/latest.tar.gz"
+  echo "Log principal:         $RUN_ROOT/latest/console.log"
+  printf '============================================================\n'
+  exit "$status"
+}
+trap finalize EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+{
+  echo "run_id=$RUN_ID"
+  echo "tty=$TTY_DEVICE"
+  echo "ssh_target=$SSH_TARGET"
+  echo "restore_vt=$RESTORE_VT"
+  echo "watchdog_seconds=${FW_DRM_WATCHDOG_SECONDS:-45}"
+  cargo build -p fw-compositor -p fw-testclient
+} 2>&1 | tee "$RUN_DIR/build.log"
+
+cat <<EOF
+
+O ensaio real começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
+- O VT $RESTORE_VT será usado para restaurar seu desktop.
+- Na primeira sessão, pressione fisicamente Ctrl+Alt+Shift+Esc quando solicitado.
+- A segunda sessão será encerrada por SSH.
+- A terceira aguardará o watchdog (${FW_DRM_WATCHDOG_SECONDS:-45}s); não pressione nada.
+- Não alterne VTs manualmente durante o ensaio.
+EOF
+sleep 5
+
+set +e
+FW_DRM_TTY_TEST=1 \
+FW_DRM_SSH_TARGET="$SSH_TARGET" \
+FW_DRM_RESTORE_VT="$RESTORE_VT" \
+FW_DRM_WATCHDOG_SECONDS="${FW_DRM_WATCHDOG_SECONDS:-45}" \
+FW_SUITE_LOG_DIR="$RUN_DIR" \
+FW_SUITE_TEST_NAME="m0-08-drm-tty.sh" \
+timeout --signal=TERM --kill-after=15s 12m \
+  bash "$ROOT/tests/hardware/m0-08-drm-tty.sh" 2>&1 | tee "$RUN_DIR/console.log"
+status=${PIPESTATUS[0]}
+set -e
+exit "$status"
