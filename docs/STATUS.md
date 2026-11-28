@@ -3,11 +3,10 @@
 Atualizado: 2026-11-28  ·  Feito: 3/84
 
 ## Próximas tarefas disponíveis (deps satisfeitas)
-- **M0-04** · Spike S1: compositor Smithay mínimo (winit) com xdg-shell abrindo apps GNOME e Qt, teclado+mouse [C]
 - **M7-06** · CI: build, testes, lint, tipos gerados, conformance, empacotamento [C][S]
 
 ## Em andamento
-- nada
+- M0-04 · Spike S1: compositor Smithay mínimo (winit) com xdg-shell abrindo apps GNOME e Qt, teclado+mouse [C] `~ @kimi 2026-11-28`
 
 ## Bloqueadas
 - nada
