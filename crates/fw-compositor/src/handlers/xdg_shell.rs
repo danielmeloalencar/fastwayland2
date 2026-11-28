@@ -30,12 +30,6 @@ fn mapped_window(space: &Space<Window>, surface: &WlSurface) -> Option<Window> {
         .cloned()
 }
 
-fn raise_shell(space: &mut Space<Window>, shell_surface: Option<&WlSurface>) {
-    if let Some(window) = shell_surface.and_then(|surface| mapped_window(space, surface)) {
-        space.map_element(window, (0, 0), false);
-    }
-}
-
 impl XdgShellHandler for Compositor {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
@@ -62,7 +56,7 @@ impl XdgShellHandler for Compositor {
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, Some(wl_surface), SERIAL_COUNTER.next_serial());
         }
-        raise_shell(&mut self.space, self.shell_surface.as_ref());
+        self.raise_shell();
     }
 
     fn app_id_changed(&mut self, surface: ToplevelSurface) {
@@ -81,6 +75,20 @@ impl XdgShellHandler for Compositor {
                 self.space.map_element(window, (0, 0), false);
             }
             tracing::info!("plano do shell privilegiado reconhecido");
+        } else {
+            let scene_location = match app_id.as_deref() {
+                Some("dev.fast_wayland.TestA") => Some((120, 140)),
+                Some("dev.fast_wayland.TestB") => Some((320, 240)),
+                Some("dev.fast_wayland.TestC") => Some((520, 340)),
+                _ => None,
+            };
+            if let (Some(location), Some(window)) = (
+                scene_location,
+                mapped_window(&self.space, surface.wl_surface()),
+            ) {
+                self.space.map_element(window, location, false);
+                tracing::info!(?location, "janela da cena de oclusão posicionada");
+            }
         }
     }
 
@@ -101,7 +109,7 @@ impl XdgShellHandler for Compositor {
         if let Some(window) = mapped_window(&self.space, surface.wl_surface()) {
             self.space.map_element(window, (0, 0), false);
         }
-        raise_shell(&mut self.space, self.shell_surface.as_ref());
+        self.raise_shell();
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {

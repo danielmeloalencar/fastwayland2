@@ -210,7 +210,11 @@ importers:
 
   packages/core: {}
 
-  packages/fw-mock: {}
+  packages/fw-mock:
+    dependencies:
+      '@fast-wayland/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/react:
     dependencies:

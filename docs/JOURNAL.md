@@ -2,6 +2,12 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-28 · @kimi · M0-06
+- Feito: cena com três toplevels e overlay, molduras WebKit recortadas por oclusão, hit-test pelas regiões Wayland e shell preservado no topo após cliques. SDK/core e `fw-mock` ganharam utilitários puros de subtração, clip-path e hit-test com 11 testes.
+- Evidência real: `target/hw-test/20261128T123750Z-704976/`; captura comprovou A<B<C<shell e o recorte das molduras; C, B, A e overlay receberam `wl_pointer.enter/button`, com `shell_on_top=true` nos quatro cliques. Regressões M0-04/M0-05 verdes no mesmo runner.
+- Decisão: ADR-004 mantém subtração sequencial em retângulos disjuntos + `path(evenodd)` no DOM e hit-test top-first no compositor. Geometria dinâmica/ack fica para M0-07; integração produtiva para M1-05.
+- Limite: os eventos automatizados entram diretamente no compositor e são entregues por Wayland real; não são eventos físicos/libinput. Sem alegação de scanout, DRM, múltiplos outputs ou CSD neste spike.
+
 ### 2026-11-28 · @kimi · M0-05
 - Feito: `fw-shell-host` GTK4/WebKitGTK 6.0 transparente e fullscreen, HTML local sem rede, regiões de input reais e métricas; compositor mantém o plano do shell sobre novos clientes e captura o framebuffer para o teste.
 - Evidência real: `tests/hardware/m0-05-shell-host.sh` validou blend alfa por pixels sobre `fw-testclient --solid`, `wl_surface.set_input_region`, 60,00 FPS na amostra e RSS de 617.684 KiB na árvore do shell (277.136 KiB no processo UI). Logs em `target/hw-test/20261128T113358Z-698094/`; regressão M0-04 também verde.

@@ -1,3 +1,5 @@
+mod scene;
+
 use std::{
     error::Error,
     fs,
@@ -72,17 +74,21 @@ const SHELL_HTML: &str = r#"<!doctype html>
 
 struct Options {
     metrics_file: Option<PathBuf>,
+    scene: bool,
 }
 
 fn usage() {
     println!(
-        "fw-shell-host (spike M0-05)\n\nUso:\n  fw-shell-host [--metrics-file <caminho>]\n\nAbre uma WebView WebKitGTK 6.0 transparente, fullscreen e com regiões de input explícitas."
+        "fw-shell-host (spikes M0-05/M0-06)\n\nUso:\n  fw-shell-host [--metrics-file <caminho>] [--scene]\n\nAbre uma WebView WebKitGTK 6.0 transparente, fullscreen e com regiões de input explícitas. --scene monta três molduras recortadas e um overlay."
     );
 }
 
 fn options() -> Result<Option<Options>, String> {
     let mut args = std::env::args().skip(1);
-    let mut options = Options { metrics_file: None };
+    let mut options = Options {
+        metrics_file: None,
+        scene: false,
+    };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
@@ -95,6 +101,7 @@ fn options() -> Result<Option<Options>, String> {
                 };
                 options.metrics_file = Some(PathBuf::from(path));
             }
+            "--scene" => options.scene = true,
             _ => return Err(format!("argumento desconhecido: {arg}")),
         }
     }
@@ -127,11 +134,13 @@ fn run() -> Result<glib::ExitCode, Box<dyn Error>> {
         .application_id(APP_ID)
         .flags(ApplicationFlags::NON_UNIQUE)
         .build();
-    app.connect_activate(move |app| build_window(app, options.metrics_file.clone()));
+    app.connect_activate(move |app| {
+        build_window(app, options.metrics_file.clone(), options.scene);
+    });
     Ok(app.run_with_args(&["fw-shell-host"]))
 }
 
-fn build_window(app: &Application, metrics_file: Option<PathBuf>) {
+fn build_window(app: &Application, metrics_file: Option<PathBuf>, scene: bool) {
     let window = ApplicationWindow::builder()
         .application(app)
         .title("fast-wayland shell")
@@ -156,11 +165,14 @@ fn build_window(app: &Application, metrics_file: Option<PathBuf>) {
     web_view.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
     web_view.set_hexpand(true);
     web_view.set_vexpand(true);
-    web_view.load_html(SHELL_HTML, Some("about:blank"));
+    web_view.load_html(
+        if scene { scene::HTML } else { SHELL_HTML },
+        Some("about:blank"),
+    );
     window.set_child(Some(&web_view));
 
-    window.connect_map(watch_input_region);
-    window.connect_fullscreened_notify(update_input_region);
+    window.connect_map(move |window| watch_input_region(window, scene));
+    window.connect_fullscreened_notify(move |window| update_input_region(window, scene));
     web_view.connect_title_notify(move |view| {
         let Some(title) = view.title() else {
             return;
@@ -196,38 +208,47 @@ fn build_window(app: &Application, metrics_file: Option<PathBuf>) {
     window.present();
 }
 
-fn watch_input_region(window: &ApplicationWindow) {
-    update_input_region(window);
+fn watch_input_region(window: &ApplicationWindow, scene: bool) {
+    update_input_region(window, scene);
     let Some(surface) = window.surface() else {
         return;
     };
     let weak_window = window.downgrade();
     surface.connect_height_notify(move |_| {
         if let Some(window) = weak_window.upgrade() {
-            update_input_region(&window);
+            update_input_region(&window, scene);
         }
     });
     let weak_window = window.downgrade();
     surface.connect_width_notify(move |_| {
         if let Some(window) = weak_window.upgrade() {
-            update_input_region(&window);
+            update_input_region(&window, scene);
         }
     });
 }
 
-fn update_input_region(window: &ApplicationWindow) {
+fn update_input_region(window: &ApplicationWindow, scene_mode: bool) {
     let Some(surface) = window.surface() else {
         tracing::warn!("janela mapeada sem GdkSurface");
         return;
     };
     let width = surface.width().max(0);
     let height = surface.height().max(0);
-    let rectangles = [
-        RectangleInt::new(40, 40, 260, 96),
-        RectangleInt::new(24, (height - 96).max(0), (width - 48).max(0), 72),
-    ];
+    let rectangles = if scene_mode {
+        scene::input_regions()
+    } else {
+        vec![
+            RectangleInt::new(40, 40, 260, 96),
+            RectangleInt::new(24, (height - 96).max(0), (width - 48).max(0), 72),
+        ]
+    };
     surface.set_input_region(&Region::create_rectangles(&rectangles));
-    tracing::info!(width, height, "região de input do shell atualizada");
+    tracing::info!(
+        width,
+        height,
+        scene_mode,
+        "região de input do shell atualizada"
+    );
 }
 
 fn resident_memory_kb(pid: u32) -> Option<u64> {

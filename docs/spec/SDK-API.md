@@ -118,6 +118,26 @@ interface BackdropProps extends HTMLAttributes<HTMLDivElement> {
 function cx(...values: Array<string | false | null | undefined>): string;
 ```
 
+### 3.2 Utilitários de baixo nível — oclusão e hit-test
+
+Estes utilitários puros, disponíveis em `@fast-wayland/core` e reexportados por `fw-mock`, são o mecanismo usado por `Window.Frame` e pelos adapters para recortar molduras e resolver input. Eles não mudam as props dos componentes nem exigem uso direto pelos desktops.
+
+```ts
+interface HitTestTarget {
+  rect: Rect;
+  inputRects?: readonly Rect[];
+  passthrough?: boolean;
+}
+function subtractRect(rect: Rect, cutout: Rect): Rect[];
+function visibleRegions(frame: Rect, opaqueAbove: readonly Rect[]): Rect[];
+function regionsToClipPath(regions: readonly Rect[]): string;
+function hitTest<T extends HitTestTarget>(point: Point, targets: readonly T[]): T | null;
+```
+
+`subtractRect` devolve até quatro retângulos disjuntos, na ordem topo, base, esquerda e direita. `visibleRegions` aplica as subtrações sequencialmente, usando os retângulos opacos das janelas acima, e nunca produz regiões sobrepostas. `regionsToClipPath` reúne as regiões em `path(evenodd, "...")`; sem regiões visíveis, retorna `path(evenodd, "M0 0Z")`, um recorte válido que não pinta pixels.
+
+`hitTest` percorre `targets` já ordenados do topo para a base e retorna o próprio alvo atingido. Sem `inputRects`, usa `rect`; com `inputRects` (inclusive vazio), usa somente essas regiões, nas mesmas coordenadas lógicas do output. `passthrough: true` ignora o alvo e continua a busca. Retângulos usam intervalos semiabertos: as bordas esquerda/superior pertencem à região, e as direita/inferior não.
+
 ## 4. Hooks — janelas, workspaces, outputs
 ```ts
 function useWindows<T = WindowState[]>(selector?: (windows: WindowState[]) => T): T;

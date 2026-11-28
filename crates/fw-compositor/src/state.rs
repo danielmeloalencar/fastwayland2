@@ -110,6 +110,25 @@ impl Compositor {
         Ok(socket_name)
     }
 
+    pub fn raise_shell(&mut self) {
+        let Some(surface) = self.shell_surface.as_ref() else {
+            return;
+        };
+        let Some(window) = self
+            .space
+            .elements()
+            .find(|window| {
+                window
+                    .toplevel()
+                    .is_some_and(|toplevel| toplevel.wl_surface() == surface)
+            })
+            .cloned()
+        else {
+            return;
+        };
+        self.space.map_element(window, (0, 0), false);
+    }
+
     pub fn surface_under(
         &self,
         position: Point<f64, Logical>,

@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "license": "MIT OR Apache-2.0",
+  "dependencies": {
+    "@fast-wayland/core": "workspace:*"
+  },
   "types": "./src/index.ts",
   "exports": {
     ".": {

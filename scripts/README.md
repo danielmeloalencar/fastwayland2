@@ -32,7 +32,7 @@ scripts/hw-test.sh
 FW_HW_TIMEOUT=20m scripts/hw-test.sh
 ```
 
-Os binários podem ser substituídos por `FW_COMPOSITOR_BIN`, `FW_TESTCLIENT_BIN` e `FW_SHELL_HOST_BIN`; seus caminhos padrão ficam em `target/debug/`. O caso `m0-05-shell-host.sh` usa os três para validar alpha e regiões de input no backend aninhado.
+Os binários podem ser substituídos por `FW_COMPOSITOR_BIN`, `FW_TESTCLIENT_BIN` e `FW_SHELL_HOST_BIN`; seus caminhos padrão ficam em `target/debug/`. Os casos `m0-05-shell-host.sh` e `m0-06-occlusion.sh` usam os três no backend aninhado: o primeiro valida alpha e regiões de input; o segundo valida captura de z-order/oclusão e entrega de ponteiro a três clientes e ao overlay.
 
 **Segurança obrigatória:** antes de uma sessão TTY, mantenha acesso SSH de outra máquina ou o atalho `Ctrl+Alt+Shift+Esc` e watchdog ativos. O runner não substitui essas proteções. Preferir compositor aninhado para testes que não exigem DRM.
 

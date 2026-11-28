@@ -9,6 +9,7 @@ use std::{
 use smithay::{
     backend::{
         allocator::Fourcc,
+        input::ButtonState,
         renderer::{
             damage::OutputDamageTracker,
             element::surface::WaylandSurfaceRenderElement,
@@ -18,7 +19,10 @@ use smithay::{
         winit::{self, WinitEvent},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    reexports::calloop::EventLoop,
+    reexports::calloop::{
+        timer::{TimeoutAction, Timer},
+        EventLoop,
+    },
     utils::{Rectangle, Transform},
 };
 
@@ -162,6 +166,35 @@ pub fn init_winit(
                 _ => {}
             }
         })?;
+    init_pointer_test(event_loop)?;
+    Ok(())
+}
+
+fn init_pointer_test(event_loop: &mut EventLoop<CalloopData>) -> Result<(), Box<dyn Error>> {
+    if std::env::var_os("FW_COMPOSITOR_POINTER_TEST").is_none() {
+        return Ok(());
+    }
+    let steps = [
+        (800.0, 550.0, "C"),
+        (600.0, 300.0, "B"),
+        (150.0, 170.0, "A"),
+        (1000.0, 100.0, "overlay"),
+    ];
+    for (index, (x, y, label)) in steps.into_iter().enumerate() {
+        let timer = Timer::from_duration(Duration::from_secs(8 + index as u64));
+        event_loop
+            .handle()
+            .insert_source(timer, move |_, _, data| {
+                let time = data.state.start_time.elapsed().as_millis() as u32;
+                data.state.pointer_motion((x, y).into(), time);
+                data.state
+                    .pointer_button(0x110, ButtonState::Pressed, time + 1);
+                data.state
+                    .pointer_button(0x110, ButtonState::Released, time + 2);
+                tracing::info!(label, "passo do teste de ponteiro executado");
+                TimeoutAction::Drop
+            })?;
+    }
     Ok(())
 }
 

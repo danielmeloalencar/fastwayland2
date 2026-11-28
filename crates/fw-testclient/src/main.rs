@@ -7,13 +7,22 @@ use std::{
 
 use wayland_client::{
     delegate_noop,
-    protocol::{wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    protocol::{
+        wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    },
     Connection, Dispatch, QueueHandle,
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 800;
+#[derive(Clone, Copy)]
+struct SurfaceSpec {
+    width: u32,
+    height: u32,
+    color: [u8; 4],
+    app_id: &'static str,
+    title: &'static str,
+    fullscreen: bool,
+}
 
 struct State {
     running: bool,
@@ -22,28 +31,75 @@ struct State {
     wm_base: Option<xdg_wm_base::XdgWmBase>,
     xdg_surface: Option<(xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel)>,
     configured: bool,
+    seat: Option<wl_seat::WlSeat>,
+    pointer: Option<wl_pointer::WlPointer>,
+    spec: SurfaceSpec,
 }
 
 fn usage() {
     println!(
-        "fw-testclient (spike M0-05)\n\nUso:\n  fw-testclient --solid\n\nAbre um toplevel fullscreen verde sólido via xdg-shell/wl_shm."
+        "fw-testclient (spikes M0-05/M0-06)\n\nUso:\n  fw-testclient --solid\n  fw-testclient --scene <a|b|c>\n\nAbre um toplevel via xdg-shell/wl_shm, fullscreen verde ou uma das três janelas coloridas da cena."
     );
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn options() -> Result<Option<SurfaceSpec>, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args
         .first()
         .is_some_and(|arg| arg == "--help" || arg == "-h")
     {
         usage();
-        return Ok(());
+        return Ok(None);
     }
-    if args.first().map(String::as_str) != Some("--solid") || args.len() != 1 {
-        usage();
-        return Err("argumentos inválidos".into());
+    let solid = SurfaceSpec {
+        width: 1280,
+        height: 800,
+        color: [0x20, 0xc0, 0x20, 0xff],
+        app_id: "dev.fast_wayland.TestSolid",
+        title: "fast-wayland solid client",
+        fullscreen: true,
+    };
+    match args.as_slice() {
+        [mode] if mode == "--solid" => Ok(Some(solid)),
+        [mode, name] if mode == "--scene" => {
+            let (color, app_id, title) = match name.as_str() {
+                "a" => (
+                    [0x20, 0x20, 0xd0, 0xff],
+                    "dev.fast_wayland.TestA",
+                    "scene A",
+                ),
+                "b" => (
+                    [0x20, 0xc0, 0x20, 0xff],
+                    "dev.fast_wayland.TestB",
+                    "scene B",
+                ),
+                "c" => (
+                    [0xd0, 0x40, 0x20, 0xff],
+                    "dev.fast_wayland.TestC",
+                    "scene C",
+                ),
+                _ => return Err("--scene exige a, b ou c".into()),
+            };
+            Ok(Some(SurfaceSpec {
+                width: 360,
+                height: 260,
+                color,
+                app_id,
+                title,
+                fullscreen: false,
+            }))
+        }
+        _ => {
+            usage();
+            Err("argumentos inválidos".into())
+        }
     }
+}
 
+fn main() -> Result<(), Box<dyn Error>> {
+    let Some(spec) = options()? else {
+        return Ok(());
+    };
     let connection = Connection::connect_to_env()?;
     let mut event_queue = connection.new_event_queue();
     let qh = event_queue.handle();
@@ -55,8 +111,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         wm_base: None,
         xdg_surface: None,
         configured: false,
+        seat: None,
+        pointer: None,
+        spec,
     };
-    println!("cliente sólido iniciado");
+    println!("cliente {} iniciado", spec.app_id);
     while state.running {
         event_queue.blocking_dispatch(&mut state)?;
     }
@@ -85,7 +144,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 }
                 "wl_shm" => {
                     let shm = registry.bind::<wl_shm::WlShm, _, _>(name, 1, qh, ());
-                    match solid_buffer(&shm, qh) {
+                    match solid_buffer(&shm, qh, state.spec) {
                         Ok(buffer) => {
                             state.buffer = Some(buffer);
                             state.attach_buffer();
@@ -99,6 +158,11 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "xdg_wm_base" => {
                     state.wm_base = Some(registry.bind(name, 6, qh, ()));
                     state.init_xdg_surface(qh);
+                }
+                "wl_seat" => {
+                    let seat = registry.bind::<wl_seat::WlSeat, _, _>(name, 1, qh, ());
+                    state.pointer = Some(seat.get_pointer(qh, ()));
+                    state.seat = Some(seat);
                 }
                 _ => {}
             }
@@ -116,9 +180,11 @@ impl State {
         };
         let xdg_surface = wm_base.get_xdg_surface(surface, qh, ());
         let toplevel = xdg_surface.get_toplevel(qh, ());
-        toplevel.set_title("fast-wayland solid client".into());
-        toplevel.set_app_id("dev.fast_wayland.TestSolid".into());
-        toplevel.set_fullscreen(None);
+        toplevel.set_title(self.spec.title.into());
+        toplevel.set_app_id(self.spec.app_id.into());
+        if self.spec.fullscreen {
+            toplevel.set_fullscreen(None);
+        }
         surface.commit();
         self.xdg_surface = Some((xdg_surface, toplevel));
     }
@@ -138,25 +204,26 @@ impl State {
 fn solid_buffer(
     shm: &wl_shm::WlShm,
     qh: &QueueHandle<State>,
+    spec: SurfaceSpec,
 ) -> Result<wl_buffer::WlBuffer, Box<dyn Error>> {
     let mut file = tempfile::tempfile()?;
-    draw_solid(&mut file)?;
-    let pool = shm.create_pool(file.as_fd(), (WIDTH * HEIGHT * 4) as i32, qh, ());
+    draw_solid(&mut file, spec)?;
+    let pool = shm.create_pool(file.as_fd(), (spec.width * spec.height * 4) as i32, qh, ());
     Ok(pool.create_buffer(
         0,
-        WIDTH as i32,
-        HEIGHT as i32,
-        (WIDTH * 4) as i32,
+        spec.width as i32,
+        spec.height as i32,
+        (spec.width * 4) as i32,
         wl_shm::Format::Argb8888,
         qh,
         (),
     ))
 }
 
-fn draw_solid(file: &mut File) -> std::io::Result<()> {
+fn draw_solid(file: &mut File, spec: SurfaceSpec) -> std::io::Result<()> {
     let mut writer = BufWriter::new(file);
-    for _ in 0..WIDTH * HEIGHT {
-        writer.write_all(&[0x20, 0xc0, 0x20, 0xff])?;
+    for _ in 0..spec.width * spec.height {
+        writer.write_all(&spec.color)?;
     }
     writer.flush()
 }
@@ -213,3 +280,5 @@ delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wl_buffer::WlBuffer);
+delegate_noop!(State: ignore wl_seat::WlSeat);
+delegate_noop!(State: ignore wl_pointer::WlPointer);
