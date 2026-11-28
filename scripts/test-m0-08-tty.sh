@@ -114,7 +114,7 @@ trap 'exit 143' TERM
   echo "tty=$TTY_DEVICE"
   echo "ssh_target=$SSH_TARGET"
   echo "restore_vt=$RESTORE_VT"
-  echo "watchdog_seconds=${FW_DRM_WATCHDOG_SECONDS:-45}"
+  echo "watchdog_seconds=${FW_DRM_WATCHDOG_SECONDS:-10}"
   cargo build -p fw-compositor -p fw-testclient
 } 2>&1 | tee "$RUN_DIR/build.log"
 
@@ -147,7 +147,7 @@ O ensaio real começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
 - Na primeira tela verde, aguarde 2s e pressione fisicamente Ctrl+Alt+Shift+Esc.
 - Entre sessões, o VT $RESTORE_VT reaparecerá por 3s; não interaja com ele.
 - A segunda sessão será encerrada por SSH.
-- A terceira aguardará o watchdog (${FW_DRM_WATCHDOG_SECONDS:-45}s); não pressione nada.
+- A terceira aguardará o watchdog (${FW_DRM_WATCHDOG_SECONDS:-10}s); não pressione nada.
 - Não alterne VTs manualmente durante o ensaio.
 EOF
 sleep 5
@@ -157,7 +157,7 @@ FW_DRM_TTY_TEST=1 \
 FW_DRM_SSH_TARGET="$SSH_TARGET" \
 FW_DRM_SSH_CONTROL_PATH="$SSH_CONTROL_PATH" \
 FW_DRM_RESTORE_VT="$RESTORE_VT" \
-FW_DRM_WATCHDOG_SECONDS="${FW_DRM_WATCHDOG_SECONDS:-45}" \
+FW_DRM_WATCHDOG_SECONDS="${FW_DRM_WATCHDOG_SECONDS:-10}" \
 FW_SUITE_LOG_DIR="$RUN_DIR" \
 FW_SUITE_TEST_NAME="m0-08-drm-tty.sh" \
 timeout --signal=TERM --kill-after=15s 12m \

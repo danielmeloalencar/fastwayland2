@@ -88,7 +88,7 @@ preflight_vt_restore
 CURRENT_PID=''
 WATCHDOG_PID=''
 CURRENT_CONTROL=''
-WATCHDOG_SECONDS="${FW_DRM_WATCHDOG_SECONDS:-45}"
+WATCHDOG_SECONDS="${FW_DRM_WATCHDOG_SECONDS:-10}"
 
 activate_vt() {
   local vt="$1"
@@ -293,7 +293,10 @@ start_case ssh
 wait_ready ssh
 "${SSH[@]}" "printf 'stop\\n' | socat - 'UNIX-SENDTO:$CURRENT_CONTROL'" >"$EVIDENCE/ssh-stop.log" 2>&1
 wait_exit ssh
-grep -q 'encerramento remoto solicitado pelo socket de controle' "$EVIDENCE/ssh.log"
+if ! grep -q 'encerramento remoto solicitado pelo socket de controle' "$EVIDENCE/ssh.log"; then
+  echo "a segunda sessão encerrou sem confirmar a parada solicitada por SSH" >&2
+  exit 1
+fi
 if grep -q 'watchdog disparado' "$EVIDENCE/ssh.log"; then
   echo "o caso SSH foi satisfeito pelo watchdog, não pelo SSH" >&2
   exit 1
@@ -301,13 +304,23 @@ fi
 restore_vt between_ssh_watchdog
 sleep 3
 
+printf '\nA terceira tela verde permanecerá por até %ss. Não pressione teclas nem troque de VT:\n' "$WATCHDOG_SECONDS"
+printf 'o watchdog a encerrará e restaurará o VT %s automaticamente.\n' "$RESTORE_VT"
 start_case watchdog
 wait_ready watchdog
-printf '\nNenhuma ação: aguardando o watchdog independente por até %ss.\n' "$WATCHDOG_SECONDS"
 wait_exit watchdog
-grep -q 'watchdog disparado' "$EVIDENCE/watchdog.log"
-grep -q 'encerramento remoto solicitado pelo socket de controle' "$EVIDENCE/watchdog.log"
-grep -q 'watchdog_restore_vt=ok' "$EVIDENCE/watchdog.log"
+if ! grep -q 'watchdog disparado' "$EVIDENCE/watchdog.log"; then
+  echo "a terceira sessão encerrou antes do watchdog; troca manual de VT ou perda de DRM invalida este caso" >&2
+  exit 1
+fi
+if ! grep -q 'encerramento remoto solicitado pelo socket de controle' "$EVIDENCE/watchdog.log"; then
+  echo "o watchdog disparou, mas o compositor não confirmou a parada pelo socket" >&2
+  exit 1
+fi
+if ! grep -q 'watchdog_restore_vt=ok' "$EVIDENCE/watchdog.log"; then
+  echo "o watchdog não confirmou a restauração do VT $RESTORE_VT" >&2
+  exit 1
+fi
 
 restore_vt final
 {

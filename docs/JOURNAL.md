@@ -3,6 +3,11 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-28 · @kimi · M0-08
+- Sexta tentativa: `target/m0-08-tty/20261128T192322Z-12005/`. Atalho, SSH e restaurações intermediárias passaram. Na terceira sessão, o usuário trocou de VT após ~7s ao ver os monitores apagados; o page flip perdeu DRM master (`Permission denied`) e o compositor saiu antes do watchdog de 45s. O `grep` final falhou sem mensagem e não houve `result.txt`.
+- O usuário relatou inputs travados no GDM e lag posterior na sessão principal. Depois do retorno VT3→VT2, não há processo do ensaio retendo DRM/input, a carga está baixa e não surgiram novos erros do GNOME; a causa do lag permanece indeterminada. Não repetir hardware até a sessão estar normal.
+- Watchdog padrão do ensaio reduzido para 10s, instrução da terceira fase movida para antes do KMS e verificações finais agora diagnosticam saída antecipada ou ausência das marcas do watchdog. Simulação completa e `scripts/check.sh` verdes; M0-08 continua `[!]`.
+
+### 2026-11-28 · @kimi · M0-08
 - Quinta tentativa: `target/m0-08-tty/20261128T184013Z-761783/`. Atalho físico e parada por SSH passaram com cliente real correlacionado ao VBlank e saídas `0`; o watchdog não foi alcançado porque a checagem fixa de 0,5s falhou ao reativar VT3 para a terceira sessão. O cleanup restaurou VT2.
 - Incidente de segurança: o usuário viu tela preta, retornou ao login do GNOME e relatou bloqueio temporário de mouse/teclado após entrar. Não restaram processos do ensaio retendo dispositivos de entrada e o journal não forneceu causa conclusiva. Não se afirma causalidade nem segurança validada.
 - Runner corrigido: `activate_vt` confirma `fgconsole` por até 10s; o VT de origem é restaurado por 3s entre as sessões; instruções proíbem interação nesses retornos. Simulação ANSI completa passou, incluindo as duas restaurações intermediárias. M0-08 continua `[!]` até watchdog real e ausência de recorrência do problema de entrada.
