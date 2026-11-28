@@ -1,1 +1,7 @@
 viewport-use-como-referencia
+
+/target/
+**/node_modules/
+**/dist/
+**/.vite/
+**/*.tsbuildinfo

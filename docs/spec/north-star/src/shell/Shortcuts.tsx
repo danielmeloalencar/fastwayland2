@@ -9,7 +9,7 @@ export function Shortcuts() {
   const outputs = useOutputs();
   const { capture } = useScreenshot();
   const snap = useSnapActions();
-  const { togglePanel, closePanel, layout, setLayout } = useDesktop();
+  const { togglePanel, layout, setLayout } = useDesktop();
 
   const active = () => shell.activeWindow;
 
@@ -26,7 +26,6 @@ export function Shortcuts() {
   useKeybind("Alt+Shift+Tab", () => shell.focusPrev());
   useKeybind("Alt+F4", () => active()?.close());
   useKeybind("Print", () => capture({ target: "region", copyToClipboard: true }));
-  useKeybind("Escape", closePanel);
 
   // Snap por teclado
   useKeybind("Super+Left",  () => { const w = active(); if (w) snap.toZone(w, "halves/left"); });

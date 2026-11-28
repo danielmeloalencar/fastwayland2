@@ -20,3 +20,16 @@
 - Protocolos Wayland: `docs/PROTOCOLS.md` · Compatibilidade de apps: `docs/COMPAT.md`.
 
 Ambiente de desenvolvimento: Debian trixie em hardware real.
+
+## Verificação local
+
+```sh
+pnpm install
+scripts/check.sh
+```
+
+Node e pnpm são usados somente para build, testes e desenvolvimento. A sessão usa Rust e o WebKitGTK do sistema.
+
+## Licença
+
+O código é disponibilizado sob `MIT OR Apache-2.0`; veja `LICENSE-MIT` e `LICENSE-APACHE`.

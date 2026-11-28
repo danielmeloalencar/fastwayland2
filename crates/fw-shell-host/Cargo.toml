@@ -1,0 +1,10 @@
+[package]
+name = "fw-shell-host"
+description = "Host GTK4 e WebKitGTK para o shell fast-wayland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

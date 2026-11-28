@@ -1,0 +1,10 @@
+[package]
+name = "fw-cli"
+description = "Ferramentas de linha de comando do fast-wayland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

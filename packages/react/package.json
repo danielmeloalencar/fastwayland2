@@ -1,0 +1,36 @@
+{
+  "name": "fast-wayland",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./layouts": {
+      "types": "./src/layouts.d.ts",
+      "default": "./src/layouts.ts"
+    },
+    "./snap": {
+      "types": "./src/snap.d.ts",
+      "default": "./src/snap.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@fast-wayland/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": ">=18.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.28",
+    "react": "18.3.1"
+  }
+}

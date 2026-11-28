@@ -61,10 +61,10 @@ interface Output {
 |---|---|
 | `Outputs` | fornece o `Output` da página atual (`useOutput`); filhos renderizados uma vez por página |
 | `Desktop` | plano do fundo. Props: `onDropFiles(files: string[])`, `onContextMenu(e)` |
-| `WindowLayer` | `layout`, `decoration: Component`, `workspace?`, `filter?`. Com `scale ≠ 1` entra em **modo mirror**: janelas do workspace escaladas dentro da caixa pai, sem decoração, com `interactive={false}` |
+| `WindowLayer` | `layout?`, `decoration?: Component`, `workspace?`, `filter?`. Com `scale ≠ 1` entra em **modo mirror**: janelas do workspace escaladas dentro da caixa pai, sem decoração, com `interactive={false}`; nesse modo `layout` e `decoration` podem ser omitidos |
 | `Window.Frame` | moldura do servidor. Props: `className`, `radius`, `shadow: "none"|"sm"|"md"|"lg"|string`, `enter`/`exit: {scale?,opacity?,duration}`. **Aplica sozinho o recorte de oclusão** |
 | `Window.Surface` | buraco onde o compositor encaixa o cliente |
-| `Window.Preview` | buraco `mirror` ao vivo da janela (`window: id`), preenche a caixa em modo `contain` |
+| `Window.Preview` | buraco `mirror` ao vivo da janela (`window: id`), preenche a caixa em modo `contain`; aceita `className` e demais props de `HTMLAttributes<HTMLDivElement>` |
 | `TitleBar` | inicia mover ao arrastar; duplo clique = `toggleMaximize`; clique direito = `showMenu`; props `onDoubleClick`, `onContextMenu` sobrescrevem |
 | `WindowIcon`, `WindowTitle` | ícone e título da janela do contexto |
 | `WindowButton` | `action: "minimize"|"maximize"|"restore"|"fullscreen"|"close"`; executa a ação por padrão |
@@ -77,25 +77,140 @@ interface Output {
 | `Icon` | ícone do tema freedesktop: `name`, `size` |
 | `Glyph` | glifos simbólicos embutidos (Fluent UI System Icons, MIT): `name`, `size` |
 
-Dados de layout: `Layout = (ctx: { windows: WindowState[]; area: Rect; output: Output }) => Record<string, Rect>`. `fast-wayland/layouts`: `floating()`, `tiling({ gaps })`, `bsp({ gaps, ratio })`, `defineLayout(fn)`.
+Dados de layout: `Layout = (ctx: { windows: WindowState[]; area: Rect; output: Output }) => Record<string, Rect>`. `fast-wayland/layouts`: `floating()`, `tiling({ gaps: number })`, `bsp({ gaps: number, ratio?: number })`, `defineLayout(fn: Layout): Layout`.
+
+### 3.1 Contrato TypeScript dos componentes e utilitários
+`Window` é um valor composto importável de `fast-wayland`, com `Frame`, `Surface` e `Preview`. Componentes com conteúdo aceitam `children?: ReactNode`; os componentes baseados em DOM aceitam as props HTML correspondentes, inclusive `className`. As props específicas são:
+
+```ts
+interface WindowLayerProps {
+  layout?: Layout; decoration?: ComponentType; workspace?: string;
+  filter?: (window: WindowState) => boolean;
+  scale?: number; interactive?: boolean;
+}
+interface WindowAnimation { scale?: number; opacity?: number; duration?: number }
+interface WindowFrameProps extends HTMLAttributes<HTMLDivElement> {
+  radius?: number; shadow?: "none" | "sm" | "md" | "lg" | string;
+  enter?: WindowAnimation; exit?: WindowAnimation;
+}
+interface WindowPreviewProps extends HTMLAttributes<HTMLDivElement> { window: string }
+interface WindowButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  action: "minimize" | "maximize" | "restore" | "fullscreen" | "close";
+}
+interface DesktopProps extends HTMLAttributes<HTMLDivElement> {
+  onDropFiles?(files: string[]): void;
+}
+interface LayerProps extends HTMLAttributes<HTMLDivElement> {
+  position: "bottom" | "top" | "left" | "right" | "fill" | "center" | "overlay";
+  exclusiveZone?: number; keyboard?: "none" | "on-demand" | "exclusive";
+  passthrough?: boolean;
+}
+interface OverlayProps { children?: ReactNode; onDismiss(): void; dim?: boolean }
+interface WidgetProps { children?: ReactNode; position: Point; onMove(position: Point): void }
+interface BackdropProps extends HTMLAttributes<HTMLDivElement> {
+  blur?: number; tint?: string; radius?: number;
+}
+```
+
+`TitleBar` usa `HTMLAttributes<HTMLDivElement>`; `WindowTitle` usa `HTMLAttributes<HTMLSpanElement>`; `WindowIcon`, `Icon` e `Glyph` usam props de `HTMLElement`. `WindowIcon.size?`, `Icon.size`, `Glyph.size` e `ResizeHandles.thickness?` são números. `Icon` e `Glyph` exigem `name: string`; `Window.Surface` aceita `HTMLAttributes<HTMLDivElement>`. `Outputs` e `Lock` aceitam `children?: ReactNode`.
+
+```ts
+function cx(...values: Array<string | false | null | undefined>): string;
+```
 
 ## 4. Hooks — janelas, workspaces, outputs
-`useWindows(selector?)` · `useWindow()` (dentro de `decoration`) · `useActiveWindow()` · `useWorkspaces()` (do output atual) · `useActiveWorkspace()` · `useOutputs()` · `useOutput()` · `useWorkArea(): Rect` (output menos `exclusiveZone`s) ·
-`useWindowGrab({ onStart?, onMove?, onEnd? })` — evento `{ window, kind: "move"|"resize", edge?, pointer: Point, outputId, cancelled? }` (inclui janelas CSD) ·
-`useWindowMenuRequests((window, at: Point) => void)` — `show_window_menu` do cliente ou `win.showMenu()` ·
-`useWindowDrag(win)` → props DOM (`draggable`, `onDragStart`) · `useWindowDrop(fn)` → props DOM (`onDragOver`, `onDrop`) para soltar janelas em alvos (workspaces, etc.).
-`useShell()`: `launch(appIdOrCommand: string)`, `exec(argv: string[])`, `activeWindow`, `focusNext()`, `focusPrev()`, `workspaces: { all, add(), nth(n), next(), prev() }`.
+```ts
+function useWindows<T = WindowState[]>(selector?: (windows: WindowState[]) => T): T;
+function useWindow(): WindowState;             // dentro de decoration
+function useActiveWindow(): WindowState | null;
+function useWorkspaces(): Workspace[];          // do output atual
+function useActiveWorkspace(): Workspace;
+function useOutputs(): Output[];
+function useOutput(): Output;
+function useWorkArea(): Rect;                   // output menos exclusiveZones
+```
+
+`useWindowGrab({ onStart?, onMove?, onEnd? })` — evento `{ window: WindowState, kind: "move"|"resize", edge?: Edge, pointer: Point, outputId: string, cancelled?: boolean }` (inclui janelas CSD).
+`useWindowMenuRequests(handler: (window: WindowState, at: Point) => void): void` — `show_window_menu` do cliente ou `win.showMenu()`.
+`useWindowDrag(win)` → props DOM (`draggable`, `onDragStart`). `useWindowDrop(handler: (window: WindowState) => void)` → props DOM (`onDragOver`, `onDrop`) para soltar janelas em alvos (workspaces, etc.), utilizáveis em qualquer `HTMLElement`.
+
+```ts
+interface ShellApi {
+  launch(appIdOrCommand: string): void;
+  exec(argv: string[]): void;
+  activeWindow: WindowState | null;
+  focusNext(): void; focusPrev(): void;
+  workspaces: {
+    all: Workspace[];
+    add(): Workspace; nth(n: number): Workspace;
+    next(): Workspace; prev(): Workspace;
+  };
+}
+function useShell(): ShellApi;
+```
 
 ## 5. Hooks — estado, entrada, serviços
-- Estado: `usePersistedState(key, initial)` (disco + todas as páginas) · `useSharedState(key, initial)` (memória + todas as páginas) · `useState` do React é **por output**.
-- `useKeybind(combo, handler, opts?)` — `"Super+Shift+Left"`, `"Super+1..9"` (handler recebe `n`), `"Super"` sozinho dispara na soltura; opts `{ whenLocked?: boolean; repeat?: boolean }`. Registrado no compositor; entregue à página do output focado.
-- `useClock(ms)` · `useIdle(seconds)` · `useKeyboardLayout()` `{ layouts, current, set(i), next() }`.
-- `useSystemAppearance()` `{ colorScheme: "light"|"dark", setColorScheme, accent, setAccent, cursorTheme, cursorSize, fontName }` — propaga a GTK/libadwaita, Qt e X11.
-- `useApps({ query?, limit?, category? })` · `useApp(id)` · `useRecentApps(n)` — `App { id, name, genericName?, icon, comment?, categories, actions[], launch() }`.
-- `useTray()` — `TrayItem { id, title, icon, status, activate(at?), secondaryActivate(at?), getMenu(): Promise<MenuNode[]> }`, `MenuNode { id, label, icon?, enabled, checked?, separator?, children?, activate() }`.
-- `useNotifications()` — `{ all, popups, unread, dismiss(id), clear(), doNotDisturb, setDoNotDisturb(v) }`; `Notification { id, appName, appIcon, summary, body, image?, urgency, timestamp, actions: {key,label,invoke()}[], invokeDefault() }`.
+### 5.1 Estado e entrada
+`usePersistedState` usa disco + todas as páginas; `useSharedState` usa memória + todas as páginas; `useState` do React é **por output**. Ambos os setters aceitam valor direto ou função atualizadora:
+
+```ts
+function usePersistedState<T>(key: string, initial: T): [T, Dispatch<SetStateAction<T>>];
+function useSharedState<T>(key: string, initial: T): [T, Dispatch<SetStateAction<T>>];
+```
+
+`useKeybind` é registrado no compositor e entregue à página do output focado. `"Super"` sozinho dispara na soltura. As sobrecargas preservam o argumento `n` das faixas:
+
+```ts
+interface KeybindOptions { whenLocked?: boolean; repeat?: boolean }
+function useKeybind(combo: `${string}1..9`, handler: (n: number) => void, opts?: KeybindOptions): void;
+function useKeybind(combo: string, handler: () => void, opts?: KeybindOptions): void;
+function useClock(ms: number): Date;
+```
+
+`useIdle(seconds): boolean` informa ociosidade; `useKeyboardLayout()` retorna `{ layouts, current, set(i: number), next() }`. `useSystemAppearance()` retorna `{ colorScheme: "light"|"dark", setColorScheme(scheme: "light"|"dark"), accent, setAccent(accent: string), cursorTheme, cursorSize, fontName }` e propaga a GTK/libadwaita, Qt e X11.
+
+### 5.2 Apps, tray e notificações
+Estes tipos são exportados de `fast-wayland`:
+
+```ts
+interface App {
+  id: string; name: string; genericName?: string; icon: string; comment?: string;
+  categories: string[]; actions: unknown[]; launch(): void;
+}
+function useApps(options?: { query?: string; limit?: number; category?: string }): App[];
+function useApp(id: string): App | null;
+function useRecentApps(n: number): App[];
+
+interface MenuNode {
+  id: string; label: string; icon?: string; enabled: boolean; checked?: boolean;
+  separator?: boolean; children?: MenuNode[]; activate(): void;
+}
+interface TrayItem {
+  id: string; title: string; icon: string;
+  status: "passive" | "active" | "needs-attention";
+  activate(at?: Point): void; secondaryActivate(at?: Point): void;
+  getMenu(): Promise<MenuNode[]>;
+}
+function useTray(): TrayItem[];
+
+interface Notification {
+  id: string; appName: string; appIcon: string; summary: string; body: string;
+  image?: string; urgency: "low" | "normal" | "critical"; timestamp: unknown;
+  actions: { key: string; label: string; invoke(): void }[];
+  invokeDefault(): void;
+}
+function useNotifications(): {
+  all: Notification[]; popups: Notification[]; unread: number;
+  dismiss(id: string): void; clear(): void;
+  doNotDisturb: boolean; setDoNotDisturb(value: boolean): void;
+};
+```
+
+Os formatos de `App.actions` e `Notification.timestamp` serão especializados quando os respectivos serviços forem implementados; os stubs da M0-01 não os definem prematuramente.
+
+### 5.3 Serviços de sessão e sistema
 - `useSession()` — `{ locked, lock(), unlock(password): Promise<boolean>, user: {name, fullName, avatar?}, logout(), suspend(), reboot(), powerOff() }`.
-- `useAudio()` `{ volume, muted, setVolume, setMuted, outputs, inputs, setDefaultOutput }` · `useBrightness()` `{ value, setValue, available }` · `useNetwork()` `{ wifi: { enabled, connected, ssid?, strength?, networks, setEnabled, connect }, ethernet: { connected } }` · `useBluetooth()` `{ enabled, setEnabled, devices }` · `useBattery()` `{ present, percent, charging, timeToEmpty?, profile, setProfile }` · `useMedia()` `{ player?, title?, artist?, art?, playing, play/pause/next/previous }` · `useClipboard()` `{ history, copy(text), clear() }` · `useScreenshot()` `{ capture({ target: "region"|"window"|"output", copyToClipboard? }): Promise<string> }`.
+- `useAudio()` `{ volume, muted, setVolume(value: number), setMuted(value: boolean), outputs, inputs, setDefaultOutput(id: string) }` · `useBrightness()` `{ value, setValue(value: number), available }` · `useNetwork()` `{ wifi: { enabled, connected, ssid?, strength?, networks, setEnabled(value: boolean), connect(ssid: string) }, ethernet: { connected } }` · `useBluetooth()` `{ enabled, setEnabled(value: boolean), devices }` · `useBattery()` `{ present, percent, charging, timeToEmpty?, profile, setProfile(profile: string) }` · `useMedia()` `{ player?, title?, artist?, art?, playing, play/pause/next/previous }` · `useClipboard()` `{ history, copy(text: string), clear() }` · `useScreenshot()` `{ capture({ target: "region"|"window"|"output", copyToClipboard? }): Promise<string> }`.
 
 ## 6. `fast-wayland/snap`
 ```ts

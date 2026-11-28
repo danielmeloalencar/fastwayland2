@@ -1,9 +1,10 @@
 # STATUS (gerado por `python3 scripts/status.py` — não editar à mão)
 
-Atualizado: 2026-11-28  ·  Feito: 0/84
+Atualizado: 2026-11-28  ·  Feito: 1/84
 
 ## Próximas tarefas disponíveis (deps satisfeitas)
-- **M0-01** · Esqueleto do repo: Cargo workspace (crates vazios compiláveis), pnpm workspace (core, react, vue, vanilla, fw-mock, north-star como pacote de typecheck), `rust-toolchain.toml`, `.editorconfig`, licenças [S]
+- **M0-02** · Completar scripts: `hw-test.sh` e `conformance.sh` com estrutura real, `status.py` integrado ao `check.sh`
+- **M0-03** · `bootstrap-trixie.sh` + `fw doctor`: instalar e verificar deps; registrar hardware e versões (WebKitGTK, WPE, Mesa, libinput, wayland-protocols, rustc, Smithay) [C]
 
 ## Em andamento
 - nada
@@ -12,7 +13,7 @@ Atualizado: 2026-11-28  ·  Feito: 0/84
 - nada
 
 ## Progresso por marco
-- M0: 0/11
+- M0: 1/11
 - M1: 0/11
 - M2: 0/13
 - M3: 0/9
