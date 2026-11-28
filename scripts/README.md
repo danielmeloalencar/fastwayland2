@@ -32,6 +32,8 @@ scripts/hw-test.sh
 FW_HW_TIMEOUT=20m scripts/hw-test.sh
 ```
 
+Os binários podem ser substituídos por `FW_COMPOSITOR_BIN`, `FW_TESTCLIENT_BIN` e `FW_SHELL_HOST_BIN`; seus caminhos padrão ficam em `target/debug/`. O caso `m0-05-shell-host.sh` usa os três para validar alpha e regiões de input no backend aninhado.
+
 **Segurança obrigatória:** antes de uma sessão TTY, mantenha acesso SSH de outra máquina ou o atalho `Ctrl+Alt+Shift+Esc` e watchdog ativos. O runner não substitui essas proteções. Preferir compositor aninhado para testes que não exigem DRM.
 
 ## `conformance.sh`

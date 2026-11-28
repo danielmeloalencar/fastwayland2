@@ -18,6 +18,7 @@ Variáveis:
   FW_HW_TIMEOUT       Timeout por teste (padrão: 15m; sintaxe do timeout GNU).
   FW_COMPOSITOR_BIN   Binário do compositor (padrão: target/debug/fw-compositor).
   FW_TESTCLIENT_BIN   Cliente de teste (padrão: target/debug/fw-testclient).
+  FW_SHELL_HOST_BIN   Host do shell (padrão: target/debug/fw-shell-host).
 
 Segurança: só execute em TTY com watchdog e Ctrl+Alt+Shift+Esc ou acesso SSH ativos.
 EOF
@@ -32,7 +33,8 @@ esac
 
 export FW_COMPOSITOR_BIN="${FW_COMPOSITOR_BIN:-$ROOT/target/debug/fw-compositor}"
 export FW_TESTCLIENT_BIN="${FW_TESTCLIENT_BIN:-$ROOT/target/debug/fw-testclient}"
+export FW_SHELL_HOST_BIN="${FW_SHELL_HOST_BIN:-$ROOT/target/debug/fw-shell-host}"
 if compgen -G "$TEST_DIR/*.sh" >/dev/null; then
-  cargo build -p fw-compositor -p fw-testclient
+  cargo build -p fw-compositor -p fw-testclient -p fw-shell-host
 fi
 suite_run "hw-test" "$TEST_DIR" "${FW_HW_TIMEOUT:-15m}"

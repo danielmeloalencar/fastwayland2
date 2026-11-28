@@ -8,3 +8,8 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+tempfile = "=3.27.0"
+wayland-client = "=0.31.15"
+wayland-protocols = { version = "=0.32.12", features = ["client"] }

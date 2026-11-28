@@ -2,6 +2,12 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-28 · @kimi · M0-05
+- Feito: `fw-shell-host` GTK4/WebKitGTK 6.0 transparente e fullscreen, HTML local sem rede, regiões de input reais e métricas; compositor mantém o plano do shell sobre novos clientes e captura o framebuffer para o teste.
+- Evidência real: `tests/hardware/m0-05-shell-host.sh` validou blend alfa por pixels sobre `fw-testclient --solid`, `wl_surface.set_input_region`, 60,00 FPS na amostra e RSS de 617.684 KiB na árvore do shell (277.136 KiB no processo UI). Logs em `target/hw-test/20261128T113358Z-698094/`; regressão M0-04 também verde.
+- Decisão: rascunho ADR-001 mantém a hipótese B, sem congelá-la antes da comparação A×B da M0-10. A identificação por `app_id` é apenas instrumentação do spike; produção exigirá fd privilegiado.
+- Limites: amostra curta em winit 1280×800; sem cobertura de DRM/KMS, múltiplos outputs, recuperação de crash ou estabilidade prolongada. Rust 1.85.1 mantido; nenhum pacote instalado.
+
 ### 2026-11-28 · @kimi · M0-04
 - Feito: spike winit/calloop com Smithay `=0.7.0`, socket Wayland, xdg-shell, popups, data-device, renderização GLES, ponteiro, eixos e foco por clique; `--command` exporta o socket para clientes.
 - Compatibilidade real: `gnome-text-editor` (`org.gnome.TextEditor`) e `kate` (`org.kde.kate`) mapearam buffers e receberam foco de teclado. A mudança GTK→Qt produziu `wl_keyboard.leave` no GTK; evidências em `target/m0-04/final/` pelo teste `tests/hardware/m0-04-winit.sh`.

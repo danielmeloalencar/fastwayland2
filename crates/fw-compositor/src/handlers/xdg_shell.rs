@@ -3,7 +3,10 @@ use smithay::{
     desktop::{
         find_popup_root_surface, get_popup_toplevel_coords, PopupKind, PopupManager, Space, Window,
     },
-    reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::{protocol::wl_surface::WlSurface, Resource},
+    },
     utils::SERIAL_COUNTER,
     wayland::{
         compositor::with_states,
@@ -15,6 +18,23 @@ use smithay::{
 };
 
 use crate::Compositor;
+
+fn mapped_window(space: &Space<Window>, surface: &WlSurface) -> Option<Window> {
+    space
+        .elements()
+        .find(|window| {
+            window
+                .toplevel()
+                .is_some_and(|toplevel| toplevel.wl_surface() == surface)
+        })
+        .cloned()
+}
+
+fn raise_shell(space: &mut Space<Window>, shell_surface: Option<&WlSurface>) {
+    if let Some(window) = shell_surface.and_then(|surface| mapped_window(space, surface)) {
+        space.map_element(window, (0, 0), false);
+    }
+}
 
 impl XdgShellHandler for Compositor {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
@@ -42,6 +62,7 @@ impl XdgShellHandler for Compositor {
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, Some(wl_surface), SERIAL_COUNTER.next_serial());
         }
+        raise_shell(&mut self.space, self.shell_surface.as_ref());
     }
 
     fn app_id_changed(&mut self, surface: ToplevelSurface) {
@@ -53,6 +74,34 @@ impl XdgShellHandler for Compositor {
                 .and_then(|data| data.app_id.clone())
         });
         tracing::info!(surface = ?surface.wl_surface().id(), app_id, "app_id do toplevel alterado");
+        if app_id.as_deref() == Some("dev.fast_wayland.Shell") {
+            self.shell_surface = Some(surface.wl_surface().clone());
+            if let Some(window) = mapped_window(&self.space, surface.wl_surface()) {
+                window.set_activated(false);
+                self.space.map_element(window, (0, 0), false);
+            }
+            tracing::info!("plano do shell privilegiado reconhecido");
+        }
+    }
+
+    fn fullscreen_request(
+        &mut self,
+        surface: ToplevelSurface,
+        _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+    ) {
+        let size = self
+            .space
+            .outputs()
+            .find_map(|output| output.current_mode().map(|mode| mode.size.to_logical(1)));
+        surface.with_pending_state(|state| {
+            state.size = size;
+            state.states.set(xdg_toplevel::State::Fullscreen);
+        });
+        surface.send_configure();
+        if let Some(window) = mapped_window(&self.space, surface.wl_surface()) {
+            self.space.map_element(window, (0, 0), false);
+        }
+        raise_shell(&mut self.space, self.shell_surface.as_ref());
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
