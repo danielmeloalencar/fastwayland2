@@ -19,14 +19,18 @@
 - Arquitetura: `docs/ARCHITECTURE.md` · Tarefas: `docs/ROADMAP.md` · Estado: `docs/STATUS.md`.
 - Protocolos Wayland: `docs/PROTOCOLS.md` · Compatibilidade de apps: `docs/COMPAT.md`.
 
-Ambiente de desenvolvimento: Debian trixie em hardware real.
+Ambiente de desenvolvimento: Debian trixie em hardware real. O inventário verificado do host está em `docs/adr/ADR-000-ambiente.md`.
 
 ## Verificação local
 
 ```sh
+scripts/bootstrap-trixie.sh --check
+cargo run -p fw-cli -- doctor
 pnpm install
 scripts/check.sh
 ```
+
+Para preparar um host novo, revise `scripts/README.md`; a instalação de pacotes só ocorre com `scripts/bootstrap-trixie.sh --install`.
 
 Node e pnpm são usados somente para build, testes e desenvolvimento. A sessão usa Rust e o WebKitGTK do sistema.
 

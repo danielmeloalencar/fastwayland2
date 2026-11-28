@@ -12,6 +12,17 @@ python3 scripts/status.py
 scripts/check.sh
 ```
 
+## `bootstrap-trixie.sh` e `fw doctor`
+`bootstrap-trixie.sh --check` é o modo padrão e não altera o host: valida Debian 13, candidatos APT e as 20 dependências obrigatórias. `--install` é a única operação que instala pacotes, somente após ser explicitamente solicitada, usando root ou `sudo`.
+
+```sh
+scripts/bootstrap-trixie.sh --check
+cargo run -p fw-cli -- doctor
+cargo run -p fw-cli -- doctor --markdown > docs/adr/ADR-000-ambiente.md
+```
+
+`fw doctor` verifica ferramentas, pacotes, módulos pkg-config, protocolos e Smithay. Pacotes opcionais e um Smithay ainda não fixado geram avisos; ausência de requisitos gera saída 1. O modo Markdown inclui hardware, sessão, `apt-cache policy` e o inventário dos XMLs, sem instalar nada.
+
 ## `hw-test.sh`
 Runner para testes de GPU, DRM/KMS, libinput, hotplug e sessão TTY. Os testes ficam em `tests/hardware/*.sh` e são executados em ordem lexical, cada um com timeout e log próprio.
 

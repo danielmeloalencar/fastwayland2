@@ -2,6 +2,12 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-28 · @kimi · M0-03
+- Feito: bootstrap não destrutivo por padrão e `fw doctor` com diagnóstico humano/Markdown; ADR-000 registra pacotes, hardware, versões e 55 protocolos XML reais.
+- Ambiente: 20 dependências obrigatórias já instaladas; nenhuma instalação executada. WebKitGTK 2.54.3, WPE 2.48.3, Mesa 25.0.7, libinput 1.28.1 e Rust 1.85.1 confirmados.
+- Descoberta: no Debian trixie o módulo pkg-config é `libdrm` e o pacote GLES é `libgles-dev`; os nomes provisórios `drm`/`libgles2-mesa-dev` não foram usados.
+- Verificação: `fw doctor` sem falhas; testes de versão e `scripts/check.sh` verdes. Smithay será fixado e compilado na M0-04.
+
 ### 2026-11-28 · @kimi · M0-02
 - Feito: `status.py --check` detecta STATUS obsoleto sem regravá-lo; testes próprios integrados ao check.
 - Runners: hardware e conformidade com descoberta de casos, build sob demanda, timeout, continuação após falha e evidências por teste; documentação em `scripts/README.md`.
