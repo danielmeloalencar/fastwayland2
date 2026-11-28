@@ -1,8 +1,8 @@
 use std::{
     error::Error,
-    fs::File,
+    fs::{File, OpenOptions},
     io::{BufWriter, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -26,7 +26,7 @@ use smithay::{
     utils::{Rectangle, Transform},
 };
 
-use crate::{CalloopData, Compositor};
+use crate::{geometry::GeometryApplied, CalloopData, Compositor};
 
 struct Capture {
     path: PathBuf,
@@ -44,6 +44,81 @@ impl Capture {
             path: PathBuf::from(path),
             frame,
         })
+    }
+}
+
+struct CaptureSequence {
+    directory: PathBuf,
+    target_serial: u64,
+    captured: u64,
+    finished: bool,
+    manifest: BufWriter<File>,
+}
+
+impl CaptureSequence {
+    fn from_env() -> Result<Option<Self>, Box<dyn Error>> {
+        let Some(directory) = std::env::var_os("FW_COMPOSITOR_CAPTURE_SEQUENCE") else {
+            return Ok(None);
+        };
+        let directory = PathBuf::from(directory);
+        std::fs::create_dir_all(&directory)?;
+        let target_serial = std::env::var("FW_COMPOSITOR_CAPTURE_SEQUENCE_COUNT")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(120);
+        let manifest = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(directory.join("frames.csv"))?;
+        let mut manifest = BufWriter::new(manifest);
+        writeln!(
+            manifest,
+            "frame,redraw,serial,x,y,width,height,request_to_apply_us,ack_to_apply_us"
+        )?;
+        manifest.flush()?;
+        Ok(Some(Self {
+            directory,
+            target_serial,
+            captured: 0,
+            finished: false,
+            manifest,
+        }))
+    }
+
+    fn capture(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        framebuffer: &mut GlesTarget<'_>,
+        size: smithay::utils::Size<i32, smithay::utils::Buffer>,
+        redraw: u64,
+        applied: &GeometryApplied,
+    ) -> Result<(), Box<dyn Error>> {
+        if self.finished {
+            return Ok(());
+        }
+        self.captured += 1;
+        let path = self
+            .directory
+            .join(format!("frame-{:04}.ppm", self.captured));
+        capture_frame(renderer, framebuffer, size, &path)?;
+        writeln!(
+            self.manifest,
+            "{},{redraw},{},{},{},{},{},{},{}",
+            self.captured,
+            applied.serial,
+            applied.rect.x,
+            applied.rect.y,
+            applied.rect.width,
+            applied.rect.height,
+            applied.request_to_apply_us,
+            applied.ack_to_apply_us
+        )?;
+        self.manifest.flush()?;
+        if applied.serial >= self.target_serial {
+            self.finished = true;
+            tracing::info!(frames = self.captured, "sequência de captura concluída");
+        }
+        Ok(())
     }
 }
 
@@ -76,6 +151,7 @@ pub fn init_winit(
     data.state.space.map_output(&output, (0, 0));
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
     let capture = Capture::from_env();
+    let mut capture_sequence = CaptureSequence::from_env()?;
     let mut redraws = 0_u64;
 
     event_loop
@@ -131,6 +207,21 @@ pub fn init_winit(
                                             ) {
                                                 tracing::error!(%error, "falha ao capturar quadro");
                                             }
+                                        }
+                                    }
+                                    if let (Some(sequence), Some(applied)) = (
+                                        capture_sequence.as_mut(),
+                                        state.geometry.last_applied.as_ref(),
+                                    ) {
+                                        if let Err(error) = sequence.capture(
+                                            renderer,
+                                            &mut framebuffer,
+                                            capture_size,
+                                            redraws,
+                                            applied,
+                                        ) {
+                                            tracing::error!(%error, "falha ao capturar sequência");
+                                            state.loop_signal.stop();
                                         }
                                     }
                                 }
@@ -202,7 +293,7 @@ fn capture_frame(
     renderer: &mut GlesRenderer,
     framebuffer: &mut GlesTarget<'_>,
     size: smithay::utils::Size<i32, smithay::utils::Buffer>,
-    path: &std::path::Path,
+    path: &Path,
 ) -> Result<(), Box<dyn Error>> {
     let mapping =
         renderer.copy_framebuffer(framebuffer, Rectangle::from_size(size), Fourcc::Abgr8888)?;

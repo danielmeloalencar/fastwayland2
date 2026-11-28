@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import * as core from "@fast-wayland/core";
-import { hitTest, regionsToClipPath, subtractRect, visibleRegions } from "./index.js";
+import {
+  GeometryTransactionQueue,
+  hitTest,
+  regionsToClipPath,
+  subtractRect,
+  visibleRegions,
+} from "./index.js";
 
 describe("core geometry equivalents", () => {
   it("re-exports the deterministic core implementations", () => {
@@ -8,6 +14,15 @@ describe("core geometry equivalents", () => {
     expect(visibleRegions).toBe(core.visibleRegions);
     expect(regionsToClipPath).toBe(core.regionsToClipPath);
     expect(hitTest).toBe(core.hitTest);
+    expect(GeometryTransactionQueue).toBe(core.GeometryTransactionQueue);
+  });
+
+  it("applies the same acknowledgement and shell-commit semantics", () => {
+    const queue = new GeometryTransactionQueue();
+    queue.request("a", { x: 120, y: 140, width: 360, height: 260 }, 1);
+    expect(queue.commitShell()).toEqual([]);
+    queue.acknowledge(1);
+    expect(queue.commitShell().map((request) => request.serial)).toEqual([1]);
   });
 
   it("supports the same occlusion and top-first hit-test flow", () => {

@@ -1,11 +1,16 @@
+mod drag;
 mod scene;
 
 use std::{
+    cell::RefCell,
     error::Error,
     fs,
     path::{Path, PathBuf},
     process,
+    rc::Rc,
 };
+
+use fw_ipc::{GeometryRect, Seqpacket, ShellCommand};
 
 use webkit6::{
     gdk::{
@@ -16,7 +21,7 @@ use webkit6::{
     glib,
     gtk::{self, Application, ApplicationWindow, CssProvider},
     prelude::*,
-    WebView,
+    UserContentManager, WebView,
 };
 
 const APP_ID: &str = "dev.fast_wayland.Shell";
@@ -72,14 +77,51 @@ const SHELL_HTML: &str = r#"<!doctype html>
 </body>
 </html>"#;
 
+#[derive(Clone)]
+enum ShellContent {
+    Basic,
+    Scene,
+    Drag(Rc<RefCell<scene::Rect>>),
+}
+
+impl ShellContent {
+    fn html(&self) -> &str {
+        match self {
+            Self::Basic => SHELL_HTML,
+            Self::Scene => scene::HTML,
+            Self::Drag(_) => drag::HTML,
+        }
+    }
+
+    fn input_regions(&self, width: i32, height: i32) -> Vec<RectangleInt> {
+        match self {
+            Self::Basic => vec![
+                RectangleInt::new(40, 40, 260, 96),
+                RectangleInt::new(24, (height - 96).max(0), (width - 48).max(0), 72),
+            ],
+            Self::Scene => scene::input_regions(),
+            Self::Drag(rect) => {
+                let rect = rect.borrow();
+                vec![scene::Rect::new(rect.x, rect.y, rect.width, 12).to_cairo()]
+            }
+        }
+    }
+
+    fn update_drag_rect(&self, next: GeometryRect) {
+        if let Self::Drag(rect) = self {
+            *rect.borrow_mut() = scene::Rect::new(next.x, next.y, next.width, next.height);
+        }
+    }
+}
+
 struct Options {
     metrics_file: Option<PathBuf>,
-    scene: bool,
+    content: ShellContent,
 }
 
 fn usage() {
     println!(
-        "fw-shell-host (spikes M0-05/M0-06)\n\nUso:\n  fw-shell-host [--metrics-file <caminho>] [--scene]\n\nAbre uma WebView WebKitGTK 6.0 transparente, fullscreen e com regiões de input explícitas. --scene monta três molduras recortadas e um overlay."
+        "fw-shell-host (spikes M0-05/M0-06/M0-07)\n\nUso:\n  fw-shell-host [--metrics-file <caminho>] [--scene|--drag]\n\nAbre uma WebView WebKitGTK 6.0 transparente e fullscreen. --scene monta três molduras; --drag executa 120 transações de geometria com ack."
     );
 }
 
@@ -87,7 +129,7 @@ fn options() -> Result<Option<Options>, String> {
     let mut args = std::env::args().skip(1);
     let mut options = Options {
         metrics_file: None,
-        scene: false,
+        content: ShellContent::Basic,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -101,7 +143,10 @@ fn options() -> Result<Option<Options>, String> {
                 };
                 options.metrics_file = Some(PathBuf::from(path));
             }
-            "--scene" => options.scene = true,
+            "--scene" => options.content = ShellContent::Scene,
+            "--drag" => {
+                options.content = ShellContent::Drag(Rc::new(RefCell::new(drag::INITIAL_RECT)));
+            }
             _ => return Err(format!("argumento desconhecido: {arg}")),
         }
     }
@@ -135,12 +180,12 @@ fn run() -> Result<glib::ExitCode, Box<dyn Error>> {
         .flags(ApplicationFlags::NON_UNIQUE)
         .build();
     app.connect_activate(move |app| {
-        build_window(app, options.metrics_file.clone(), options.scene);
+        build_window(app, options.metrics_file.clone(), options.content.clone());
     });
     Ok(app.run_with_args(&["fw-shell-host"]))
 }
 
-fn build_window(app: &Application, metrics_file: Option<PathBuf>, scene: bool) {
+fn build_window(app: &Application, metrics_file: Option<PathBuf>, content: ShellContent) {
     let window = ApplicationWindow::builder()
         .application(app)
         .title("fast-wayland shell")
@@ -161,18 +206,73 @@ fn build_window(app: &Application, metrics_file: Option<PathBuf>, scene: bool) {
         );
     }
 
-    let web_view = WebView::new();
+    let ipc =
+        std::env::var_os("FW_COMPOSITOR_IPC_SOCKET").and_then(|path| {
+            match Seqpacket::connect(PathBuf::from(path)) {
+                Ok(stream) => {
+                    tracing::info!("shell conectado ao IPC de geometria");
+                    Some(stream)
+                }
+                Err(error) => {
+                    tracing::error!(%error, "falha ao conectar ao IPC de geometria");
+                    None
+                }
+            }
+        });
+    let content_manager = UserContentManager::new();
+    if !content_manager.register_script_message_handler("fwIpc", None) {
+        tracing::error!("não foi possível registrar o canal JS do shell");
+    }
+    let ipc = Rc::new(ipc);
+    let message_ipc = Rc::clone(&ipc);
+    let message_content = content.clone();
+    content_manager.connect_script_message_received(Some("fwIpc"), move |_, value| {
+        let Some(json) = value.to_json(0) else {
+            tracing::warn!("mensagem JS sem representação JSON");
+            return;
+        };
+        let command = match serde_json::from_str::<ShellCommand>(&json) {
+            Ok(command) => command,
+            Err(error) => {
+                tracing::warn!(%error, "mensagem JS inválida");
+                return;
+            }
+        };
+        if let ShellCommand::SetGeometry { serial, rect, .. } = &command {
+            message_content.update_drag_rect(*rect);
+            tracing::debug!(serial, ?rect, "DOM da moldura atualizado");
+        }
+        let packet = match fw_ipc::encode_command(&command) {
+            Ok(packet) => packet,
+            Err(error) => {
+                tracing::warn!(%error, "falha ao serializar comando do shell");
+                return;
+            }
+        };
+        if let Some(ipc) = message_ipc.as_ref() {
+            if let Err(error) = ipc.send(&packet) {
+                tracing::warn!(%error, "falha ao enviar comando de geometria");
+            }
+        } else {
+            tracing::warn!("comando de geometria sem IPC disponível");
+        }
+    });
+
+    let web_view = WebView::builder()
+        .user_content_manager(&content_manager)
+        .build();
     web_view.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
     web_view.set_hexpand(true);
     web_view.set_vexpand(true);
-    web_view.load_html(
-        if scene { scene::HTML } else { SHELL_HTML },
-        Some("about:blank"),
-    );
+    web_view.load_html(content.html(), Some("about:blank"));
     window.set_child(Some(&web_view));
 
-    window.connect_map(move |window| watch_input_region(window, scene));
-    window.connect_fullscreened_notify(move |window| update_input_region(window, scene));
+    let map_content = content.clone();
+    window.connect_map(move |window| watch_input_region(window, map_content.clone()));
+    let fullscreen_content = content.clone();
+    window.connect_fullscreened_notify(move |window| {
+        update_input_region(window, &fullscreen_content);
+    });
     web_view.connect_title_notify(move |view| {
         let Some(title) = view.title() else {
             return;
@@ -208,47 +308,36 @@ fn build_window(app: &Application, metrics_file: Option<PathBuf>, scene: bool) {
     window.present();
 }
 
-fn watch_input_region(window: &ApplicationWindow, scene: bool) {
-    update_input_region(window, scene);
+fn watch_input_region(window: &ApplicationWindow, content: ShellContent) {
+    update_input_region(window, &content);
     let Some(surface) = window.surface() else {
         return;
     };
     let weak_window = window.downgrade();
+    let height_content = content.clone();
     surface.connect_height_notify(move |_| {
         if let Some(window) = weak_window.upgrade() {
-            update_input_region(&window, scene);
+            update_input_region(&window, &height_content);
         }
     });
     let weak_window = window.downgrade();
     surface.connect_width_notify(move |_| {
         if let Some(window) = weak_window.upgrade() {
-            update_input_region(&window, scene);
+            update_input_region(&window, &content);
         }
     });
 }
 
-fn update_input_region(window: &ApplicationWindow, scene_mode: bool) {
+fn update_input_region(window: &ApplicationWindow, content: &ShellContent) {
     let Some(surface) = window.surface() else {
         tracing::warn!("janela mapeada sem GdkSurface");
         return;
     };
     let width = surface.width().max(0);
     let height = surface.height().max(0);
-    let rectangles = if scene_mode {
-        scene::input_regions()
-    } else {
-        vec![
-            RectangleInt::new(40, 40, 260, 96),
-            RectangleInt::new(24, (height - 96).max(0), (width - 48).max(0), 72),
-        ]
-    };
+    let rectangles = content.input_regions(width, height);
     surface.set_input_region(&Region::create_rectangles(&rectangles));
-    tracing::info!(
-        width,
-        height,
-        scene_mode,
-        "região de input do shell atualizada"
-    );
+    tracing::debug!(width, height, "região de input do shell atualizada");
 }
 
 fn resident_memory_kb(pid: u32) -> Option<u64> {

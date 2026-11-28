@@ -1,3 +1,5 @@
+export { GeometryTransactionQueue } from "./geometry-transactions.js";
+export type { GeometryRequest } from "./geometry-transactions.js";
 export {
   hitTest,
   regionsToClipPath,

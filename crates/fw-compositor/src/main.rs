@@ -1,3 +1,4 @@
+mod geometry;
 mod handlers;
 mod input;
 mod state;
@@ -58,6 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         state,
         display_handle,
     };
+    data.state.init_geometry_ipc(&mut event_loop)?;
 
     winit::init_winit(&mut event_loop, &mut data)?;
     tracing::info!(socket = ?socket_name, "compositor winit pronto");

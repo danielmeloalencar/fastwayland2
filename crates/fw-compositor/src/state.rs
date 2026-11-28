@@ -22,7 +22,7 @@ use smithay::{
     },
 };
 
-use crate::CalloopData;
+use crate::{geometry::GeometryTransactions, CalloopData};
 
 pub struct Compositor {
     pub start_time: std::time::Instant,
@@ -30,6 +30,7 @@ pub struct Compositor {
     pub display_handle: DisplayHandle,
     pub space: Space<Window>,
     pub shell_surface: Option<WlSurface>,
+    pub geometry: GeometryTransactions,
     pub loop_signal: LoopSignal,
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
@@ -65,6 +66,7 @@ impl Compositor {
             display_handle,
             space: Space::default(),
             shell_surface: None,
+            geometry: GeometryTransactions::from_env(),
             loop_signal,
             compositor_state,
             xdg_shell_state,

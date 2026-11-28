@@ -66,7 +66,7 @@ Validação: M0-09 (matriz CSD/SSD com GTK4/libadwaita, GTK3, Qt6, Chromium, XWa
 - **Grabs:** `startMove/startResize` ou pedidos do cliente ⇒ eventos `grab` (`start/move/end/cancel`) com ponteiro em coords do output.
 
 ## 6. Sincronia de geometria (ADR-003 🔬)
-Moldura (DOM, 1–2 frames de latência) e superfície (compositor) devem mover juntas. **Transação:** JS envia `setGeometry(id, rect, serial)`; compositor guarda como pendente; JS aplica no DOM e, em `requestAnimationFrame`, envia `ack(serial)`; o compositor aplica no **próximo commit do plano do shell** após o ack. Custo: ~2 frames constantes no arrasto, sem desalinhamento. Otimização futura: *sprite proxy*. Aceite: M0-07.
+Moldura (DOM, 1–2 frames de latência) e superfície (compositor) devem mover juntas. **Transação:** JS envia `setGeometry(id, rect, serial)`; compositor guarda como pendente; JS aplica no DOM e, em `requestAnimationFrame`, envia `ack(serial)`; o compositor aplica no **próximo commit do plano do shell** após o ack. Custo típico: ~2 frames no arrasto, sem desalinhamento; a latência observada e seus limites estão no ADR-003. Otimização futura: *sprite proxy*. Aceite: M0-07.
 
 ## 7. IPC e estado (`fw-ipc`)
 - Canal: socket Unix `SOCK_SEQPACKET` privado compositor↔host; host↔JS via `WebKitUserContentManager` e `evaluate_javascript`.

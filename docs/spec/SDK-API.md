@@ -138,6 +138,22 @@ function hitTest<T extends HitTestTarget>(point: Point, targets: readonly T[]): 
 
 `hitTest` percorre `targets` já ordenados do topo para a base e retorna o próprio alvo atingido. Sem `inputRects`, usa `rect`; com `inputRects` (inclusive vazio), usa somente essas regiões, nas mesmas coordenadas lógicas do output. `passthrough: true` ignora o alvo e continua a busca. Retângulos usam intervalos semiabertos: as bordas esquerda/superior pertencem à região, e as direita/inferior não.
 
+### 3.3 Transações de geometria
+
+`GeometryTransactionQueue`, disponível no core e no `fw-mock`, é o equivalente determinístico da fila do compositor usada por `win.setGeometry()`:
+
+```ts
+interface GeometryRequest { serial: number; windowId: string; rect: Rect }
+class GeometryTransactionQueue {
+  readonly size: number;
+  request(windowId: string, rect: Rect, serial?: number): GeometryRequest;
+  acknowledge(serial: number): boolean;
+  commitShell(): GeometryRequest[];
+}
+```
+
+`request` apenas registra a geometria pendente. `acknowledge` confirma que o DOM foi atualizado; `commitShell` devolve e remove somente as transações confirmadas, em ordem crescente de serial. Assim, nenhuma posição se torna visível antes do par DOM+ack e do commit do plano do shell. Seriais devem ser inteiros positivos únicos; ack desconhecido é ignorado e retorna `false`.
+
 ## 4. Hooks — janelas, workspaces, outputs
 ```ts
 function useWindows<T = WindowState[]>(selector?: (windows: WindowState[]) => T): T;

@@ -2,6 +2,13 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-28 · @kimi · M0-07
+- Feito: IPC Unix seqpacket para `setGeometry`/`ack`, fila transacional no compositor e no core/mock, cena WebKit de 120 movimentos e captura quadro a quadro. A geometria só é aplicada no commit da raiz do shell após o ack, e o shell retorna ao topo depois do movimento.
+- Evidência real: `target/hw-test/20261128T153115Z-727258/`; **187 quadros e 120 transações sem desalinhamento**, com ordem e aplicação única verificadas por logs. Regressões M0-04/M0-05/M0-06 verdes no mesmo runner; `scripts/check.sh` verde.
+- Latência sem readback: request→commit mediana 36,651 ms, p95 66,403 ms; ack→commit mediana 20,625 ms, p95 33,167 ms. A captura por `glReadPixels` foi medida separadamente para não inflar o resultado da transação.
+- Decisão: ADR-003 mantém a transação request→ack→commit como rascunho validado. O socket `0600` e `app_id` são instrumentação do spike, não a fronteira privilegiada final; integração produtiva fica para M1-02/M1-05.
+- Limites: backend aninhado, uma janela/output e escala 1; sem alegação de DRM/KMS, scanout, múltiplos outputs, eventos físicos/libinput ou arrastos concorrentes.
+
 ### 2026-11-28 · @kimi · M0-06
 - Feito: cena com três toplevels e overlay, molduras WebKit recortadas por oclusão, hit-test pelas regiões Wayland e shell preservado no topo após cliques. SDK/core e `fw-mock` ganharam utilitários puros de subtração, clip-path e hit-test com 11 testes.
 - Evidência real: `target/hw-test/20261128T123750Z-704976/`; captura comprovou A<B<C<shell e o recorte das molduras; C, B, A e overlay receberam `wl_pointer.enter/button`, com `shell_on_top=true` nos quatro cliques. Regressões M0-04/M0-05 verdes no mesmo runner.
