@@ -3,6 +3,11 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-28 · @kimi · M0-08
+- Primeira tentativa do launcher em TTY: `target/m0-08-tty/20261128T175423Z-753367/`. O host `daniel@192.168.1.8` respondeu, mas o preflight não interativo falhou com `Permission denied (publickey,password)`. O pacote contém apenas build e console; nenhum DRM foi aberto e nenhum VT foi trocado, portanto a tentativa não é evidência do backend.
+- Correção do launcher: autenticação SSH inicial interativa, conexão `ControlMaster` persistente em diretório `0700`, reutilização via `FW_DRM_SSH_CONTROL_PATH` e encerramento do master na finalização. O runner recusa um socket de controle inexistente e registra no preflight se reutilizou a conexão.
+- A tarefa continua `[!]`: é necessário repetir o launcher, concluir a autenticação e obter as três sessões reais com atalho, SSH e watchdog. Sintaxe, `--help`, recusa fora de TTY e `scripts/check.sh` verificados; nenhuma cobertura de hardware foi presumida.
+
+### 2026-11-28 · @kimi · M0-08
 - Implementação: backend `winit|drm` com udev, libseat, libinput, GBM/GLES/KMS e VBlank; winit continua padrão. `Ctrl+Alt+Shift+Esc` é interceptado antes do cliente, socket Unix `0600` aceita `stop`, sinais fazem saída ordenada e os recursos DRM/EGL são liberados antes do fechamento da libseat. `unsafe` EGL ficou isolado em `fw-drm-sys`.
 - Segurança do ensaio: runner com opt-in, preflight SSH, round-trip de VT antes de abrir DRM, watchdog externo e restauração do VT. Três sessões previstas comprovam separadamente atalho, SSH e disparo do watchdog; o frame callback é correlacionado ao ID do quadro concluído no VBlank.
 - Verificação real sem TTY: `target/hw-test/20261128T174011Z-748339/` registra **5 PASS e 1 SKIP**; regressões M0-04 a M0-07 e controle winit verdes. `scripts/check.sh`, clippy, testes, build e SIGTERM ordenado verdes. O SKIP não é cobertura DRM.

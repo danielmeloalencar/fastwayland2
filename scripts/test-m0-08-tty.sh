@@ -66,13 +66,25 @@ RUN_ROOT="$ROOT/target/m0-08-tty"
 RUN_DIR="$RUN_ROOT/$RUN_ID"
 ARCHIVE="$RUN_ROOT/$RUN_ID.tar.gz"
 RESULT="$RUN_DIR/m0-08-drm-tty/result.txt"
+SSH_CONTROL_PATH="$RUN_DIR/ssh-control.sock"
+SSH_MASTER_STARTED=0
 mkdir -p "$RUN_DIR"
 chmod 0700 "$RUN_DIR"
+
+stop_ssh_master() {
+  if [[ "$SSH_MASTER_STARTED" == "1" ]]; then
+    ssh -o BatchMode=yes -o ConnectTimeout=5 \
+      -o "ControlPath=$SSH_CONTROL_PATH" -O exit "$SSH_TARGET" \
+      >"$RUN_DIR/ssh-master-stop.log" 2>&1 || true
+    SSH_MASTER_STARTED=0
+  fi
+}
 
 finalize() {
   local status=$?
   trap - EXIT INT TERM
   set +e
+  stop_ssh_master
   [[ "$status" -ne 0 || -f "$RESULT" ]] || status=1
   tar -czf "$ARCHIVE" -C "$RUN_ROOT" "$RUN_ID" || status=1
   ln -sfnT "$RUN_ID" "$RUN_ROOT/latest" || status=1
@@ -105,6 +117,28 @@ trap 'exit 143' TERM
 
 cat <<EOF
 
+Autenticação SSH em $SSH_TARGET.
+Digite a senha e/ou confirme a chave do host se solicitado. A conexão autenticada
+será reutilizada pelo ensaio; nenhum DRM foi aberto e nenhum VT foi trocado ainda.
+EOF
+if ! ssh -o ControlMaster=yes -o ControlPersist=no -o ConnectTimeout=10 \
+  -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+  -o "ControlPath=$SSH_CONTROL_PATH" -f -N "$SSH_TARGET" \
+  2>&1 | tee "$RUN_DIR/ssh-auth.log"; then
+  echo "Falha na autenticação SSH; o ensaio foi interrompido antes de abrir DRM." >&2
+  echo "Confira usuário, senha e destino. Teste no desktop: ssh $SSH_TARGET true" >&2
+  exit 1
+fi
+SSH_MASTER_STARTED=1
+if ! ssh -o BatchMode=yes -o ControlMaster=no -o ConnectTimeout=5 \
+  -o "ControlPath=$SSH_CONTROL_PATH" "$SSH_TARGET" true; then
+  echo "A conexão SSH persistente não pôde ser reutilizada; DRM não será aberto." >&2
+  exit 1
+fi
+echo "ssh_control_master=ok" | tee "$RUN_DIR/ssh-auth-ok.txt"
+
+cat <<EOF
+
 O ensaio real começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
 - O VT $RESTORE_VT será usado para restaurar seu desktop.
 - Na primeira sessão, pressione fisicamente Ctrl+Alt+Shift+Esc quando solicitado.
@@ -117,6 +151,7 @@ sleep 5
 set +e
 FW_DRM_TTY_TEST=1 \
 FW_DRM_SSH_TARGET="$SSH_TARGET" \
+FW_DRM_SSH_CONTROL_PATH="$SSH_CONTROL_PATH" \
 FW_DRM_RESTORE_VT="$RESTORE_VT" \
 FW_DRM_WATCHDOG_SECONDS="${FW_DRM_WATCHDOG_SECONDS:-45}" \
 FW_SUITE_LOG_DIR="$RUN_DIR" \

@@ -41,14 +41,24 @@ ACTIVE_VT="$(fgconsole)"
   exit 1
 }
 
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5 "$FW_DRM_SSH_TARGET")
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5)
+SSH_TRANSPORT=nova_autenticação_não_interativa
+if [[ -n "${FW_DRM_SSH_CONTROL_PATH:-}" ]]; then
+  [[ -S "$FW_DRM_SSH_CONTROL_PATH" ]] || {
+    echo "o socket SSH informado em FW_DRM_SSH_CONTROL_PATH não existe" >&2
+    exit 1
+  }
+  SSH+=(-o ControlMaster=no -o "ControlPath=$FW_DRM_SSH_CONTROL_PATH")
+  SSH_TRANSPORT=conexão_persistente_reutilizada
+fi
+SSH+=("$FW_DRM_SSH_TARGET")
 "${SSH[@]}" true
 "${SSH[@]}" 'command -v socat >/dev/null'
 if ! "${SSH[@]}" "test -d '$ROOT' && test -x '$BIN'"; then
   echo "o destino SSH precisa alcançar ESTE mesmo host e o mesmo checkout/binários" >&2
   exit 1
 fi
-echo "ssh_preflight=ok same_host=ok" | tee "$EVIDENCE/ssh-preflight.txt"
+echo "ssh_preflight=ok same_host=ok transport=$SSH_TRANSPORT" | tee "$EVIDENCE/ssh-preflight.txt"
 
 preflight_vt_restore() {
   if ! chvt "$RESTORE_VT"; then
