@@ -176,7 +176,7 @@ start_case() {
 }
 
 client_frame_matches_vblank() {
-  awk '
+  sed $'s/\033\\[[0-9;]*[[:alpha:]]//g' "$1" | awk '
     /VBlank DRM concluiu quadro submetido/ {
       if (match($0, /frame=[0-9]+/)) vblank = substr($0, RSTART, RLENGTH)
     }
@@ -188,7 +188,7 @@ client_frame_matches_vblank() {
       if (matched) found = 1
     }
     END { exit(found ? 0 : 1) }
-  ' "$1"
+  '
 }
 
 wait_ready() {
@@ -257,9 +257,12 @@ printf 'tty=%s\ntest_vt=%s\nrestore_vt=%s\nssh_target=%s\n' \
 : > "$EVIDENCE/progress.txt"
 : > "$EVIDENCE/vt-restore.txt"
 
+printf '\nA primeira sessão exibirá uma tela verde. Ao vê-la, aguarde dois segundos e\n'
+printf 'pressione fisicamente Ctrl+Alt+Shift+Esc. O watchdog independente encerrará em %ss.\n' \
+  "$WATCHDOG_SECONDS"
+sleep 3
 start_case emergency
 wait_ready emergency
-printf '\nPressione fisicamente Ctrl+Alt+Shift+Esc. O watchdog independente encerrará em %ss.\n' "$WATCHDOG_SECONDS"
 wait_exit emergency
 grep -q 'atalho de emergência Ctrl+Alt+Shift+Esc recebido' "$EVIDENCE/emergency.log" || {
   echo "a primeira sessão não comprovou saída pelo atalho" >&2

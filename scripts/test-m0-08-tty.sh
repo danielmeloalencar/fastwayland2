@@ -144,7 +144,7 @@ cat <<EOF
 
 O ensaio real começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
 - O VT $RESTORE_VT será usado para restaurar seu desktop.
-- Na primeira sessão, pressione fisicamente Ctrl+Alt+Shift+Esc quando solicitado.
+- Na primeira tela verde, aguarde 2s e pressione fisicamente Ctrl+Alt+Shift+Esc.
 - A segunda sessão será encerrada por SSH.
 - A terceira aguardará o watchdog (${FW_DRM_WATCHDOG_SECONDS:-45}s); não pressione nada.
 - Não alterne VTs manualmente durante o ensaio.
