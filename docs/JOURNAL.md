@@ -2,6 +2,13 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-28 · @kimi · M0-08
+- Implementação: backend `winit|drm` com udev, libseat, libinput, GBM/GLES/KMS e VBlank; winit continua padrão. `Ctrl+Alt+Shift+Esc` é interceptado antes do cliente, socket Unix `0600` aceita `stop`, sinais fazem saída ordenada e os recursos DRM/EGL são liberados antes do fechamento da libseat. `unsafe` EGL ficou isolado em `fw-drm-sys`.
+- Segurança do ensaio: runner com opt-in, preflight SSH, round-trip de VT antes de abrir DRM, watchdog externo e restauração do VT. Três sessões previstas comprovam separadamente atalho, SSH e disparo do watchdog; o frame callback é correlacionado ao ID do quadro concluído no VBlank.
+- Verificação real sem TTY: `target/hw-test/20261128T174011Z-748339/` registra **5 PASS e 1 SKIP**; regressões M0-04 a M0-07 e controle winit verdes. `scripts/check.sh`, clippy, testes, build e SIGTERM ordenado verdes. O SKIP não é cobertura DRM.
+- **Bloqueio:** não há `sshd`/`dropbear` ativo nem alvo SSH disponível; a sessão GNOME ocupa VT2 e nenhum ensaio TTY foi executado. Sintoma impeditivo é a ausência das saídas de emergência exigidas, não uma falha observada do backend. A tarefa permanece `[!]`, sem marcar o aceite de sessão/desenho/saídas em hardware.
+- Desbloqueio: com SSH ao host e TTY física livre, rodar `FW_DRM_TTY_TEST=1 FW_DRM_SSH_TARGET=<destino> FW_DRM_RESTORE_VT=<VT-do-desktop> scripts/hw-test.sh`. Nenhum pacote foi instalado e nenhuma cobertura de hotplug/multi-output foi presumida.
+
 ### 2026-11-28 · @kimi · M0-07
 - Feito: IPC Unix seqpacket para `setGeometry`/`ack`, fila transacional no compositor e no core/mock, cena WebKit de 120 movimentos e captura quadro a quadro. A geometria só é aplicada no commit da raiz do shell após o ack, e o shell retorna ao topo depois do movimento.
 - Evidência real: `target/hw-test/20261128T153115Z-727258/`; **187 quadros e 120 transações sem desalinhamento**, com ordem e aplicação única verificadas por logs. Regressões M0-04/M0-05/M0-06 verdes no mesmo runner; `scripts/check.sh` verde.

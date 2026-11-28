@@ -1,0 +1,13 @@
+[package]
+name = "fw-drm-sys"
+description = "Fronteira unsafe mínima para inicialização EGL/GLES do backend DRM"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+smithay = { version = "=0.7.0", default-features = false, features = ["backend_gbm", "backend_egl", "renderer_gl"] }

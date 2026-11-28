@@ -1,10 +1,11 @@
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-        KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device, Event, InputBackend,
+        InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+        PointerMotionEvent,
     },
     input::{
-        keyboard::FilterResult,
+        keyboard::{keysyms, FilterResult, Keysym, ModifiersState},
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -14,21 +15,58 @@ use smithay::{
 
 use crate::Compositor;
 
+fn is_emergency_shortcut(modifiers: &ModifiersState, keysym: Keysym) -> bool {
+    modifiers.ctrl && modifiers.alt && modifiers.shift && keysym == keysyms::KEY_Escape.into()
+}
+
 impl Compositor {
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
         match event {
+            InputEvent::DeviceAdded { device, .. } => {
+                tracing::info!(device = device.name(), "dispositivo libinput adicionado");
+            }
+            InputEvent::DeviceRemoved { device, .. } => {
+                tracing::info!(device = device.name(), "dispositivo libinput removido");
+            }
             InputEvent::Keyboard { event, .. } => {
                 let Some(keyboard) = self.seat.get_keyboard() else {
                     return;
                 };
+                let pressed = event.state() == KeyState::Pressed;
                 keyboard.input::<(), _>(
                     self,
                     event.key_code(),
                     event.state(),
                     SERIAL_COUNTER.next_serial(),
                     event.time_msec(),
-                    |_, _, _| FilterResult::Forward,
+                    |state, modifiers, keysym| {
+                        if pressed && is_emergency_shortcut(modifiers, keysym.modified_sym()) {
+                            tracing::info!("atalho de emergência Ctrl+Alt+Shift+Esc recebido");
+                            state.loop_signal.stop();
+                            FilterResult::Intercept(())
+                        } else {
+                            FilterResult::Forward
+                        }
+                    },
                 );
+            }
+            InputEvent::PointerMotion { event, .. } => {
+                let Some(pointer) = self.seat.get_pointer() else {
+                    return;
+                };
+                let mut location = pointer.current_location() + event.delta();
+                if let Some(geometry) = self
+                    .space
+                    .outputs()
+                    .next()
+                    .and_then(|output| self.space.output_geometry(output))
+                {
+                    let max_x = geometry.loc.x + (geometry.size.w - 1).max(0);
+                    let max_y = geometry.loc.y + (geometry.size.h - 1).max(0);
+                    location.x = location.x.clamp(geometry.loc.x as f64, max_x as f64);
+                    location.y = location.y.clamp(geometry.loc.y as f64, max_y as f64);
+                }
+                self.pointer_motion(location, event.time_msec());
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 let Some(output) = self.space.outputs().next() else {
@@ -166,5 +204,37 @@ impl Compositor {
             },
         );
         pointer.frame(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use smithay::input::keyboard::{keysyms, ModifiersState};
+
+    use super::is_emergency_shortcut;
+
+    #[test]
+    fn emergency_shortcut_requires_all_modifiers_and_escape() {
+        let modifiers = ModifiersState {
+            ctrl: true,
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert!(is_emergency_shortcut(
+            &modifiers,
+            keysyms::KEY_Escape.into()
+        ));
+        assert!(!is_emergency_shortcut(
+            &modifiers,
+            keysyms::KEY_Return.into()
+        ));
+        assert!(!is_emergency_shortcut(
+            &ModifiersState {
+                shift: false,
+                ..modifiers
+            },
+            keysyms::KEY_Escape.into()
+        ));
     }
 }

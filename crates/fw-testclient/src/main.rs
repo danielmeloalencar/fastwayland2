@@ -8,7 +8,8 @@ use std::{
 use wayland_client::{
     delegate_noop,
     protocol::{
-        wl_buffer, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
     },
     Connection, Dispatch, QueueHandle,
 };
@@ -31,6 +32,7 @@ struct State {
     wm_base: Option<xdg_wm_base::XdgWmBase>,
     xdg_surface: Option<(xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel)>,
     configured: bool,
+    frame_reported: bool,
     seat: Option<wl_seat::WlSeat>,
     pointer: Option<wl_pointer::WlPointer>,
     spec: SurfaceSpec,
@@ -111,6 +113,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         wm_base: None,
         xdg_surface: None,
         configured: false,
+        frame_reported: false,
         seat: None,
         pointer: None,
         spec,
@@ -147,7 +150,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                     match solid_buffer(&shm, qh, state.spec) {
                         Ok(buffer) => {
                             state.buffer = Some(buffer);
-                            state.attach_buffer();
+                            state.attach_buffer(qh);
                         }
                         Err(error) => {
                             eprintln!("não foi possível criar buffer: {error}");
@@ -189,7 +192,7 @@ impl State {
         self.xdg_surface = Some((xdg_surface, toplevel));
     }
 
-    fn attach_buffer(&self) {
+    fn attach_buffer(&self, qh: &QueueHandle<Self>) {
         if !self.configured {
             return;
         }
@@ -197,6 +200,7 @@ impl State {
             return;
         };
         surface.attach(Some(buffer), 0, 0);
+        surface.frame(qh, ());
         surface.commit();
     }
 }
@@ -243,6 +247,22 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for State {
     }
 }
 
+impl Dispatch<wl_callback::WlCallback, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, wl_callback::Event::Done { .. }) && !state.frame_reported {
+            state.frame_reported = true;
+            println!("primeiro quadro do cliente confirmado pelo compositor");
+        }
+    }
+}
+
 impl Dispatch<xdg_surface::XdgSurface, ()> for State {
     fn event(
         state: &mut Self,
@@ -250,12 +270,12 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for State {
         event: xdg_surface::Event,
         _: &(),
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
             xdg_surface.ack_configure(serial);
             state.configured = true;
-            state.attach_buffer();
+            state.attach_buffer(qh);
         }
     }
 }

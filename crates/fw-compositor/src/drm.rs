@@ -1,0 +1,425 @@
+use std::{
+    cell::RefCell, collections::BTreeMap, error::Error, path::PathBuf, rc::Rc, time::Duration,
+};
+
+use smithay::{
+    backend::{
+        allocator::{
+            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
+            Fourcc,
+        },
+        drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmSurface, GbmBufferedSurface},
+        libinput::{LibinputInputBackend, LibinputSessionInterface},
+        renderer::{
+            damage::OutputDamageTracker, element::surface::WaylandSurfaceRenderElement,
+            gles::GlesRenderer, Bind,
+        },
+        session::{libseat::LibSeatSession, Event as SessionEvent, Session},
+        udev,
+    },
+    desktop::Window,
+    output::{Mode, Output, PhysicalProperties, Subpixel},
+    reexports::{
+        calloop::{
+            timer::{TimeoutAction, Timer},
+            EventLoop,
+        },
+        drm::control::{connector, crtc, Device as ControlDevice},
+        input::Libinput,
+        rustix::fs::OFlags,
+    },
+    utils::{DeviceFd, Transform},
+};
+
+use crate::{CalloopData, Compositor};
+
+type BufferedSurface = GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, u64>;
+pub type SharedDrmBackend = Rc<RefCell<Option<DrmBackend>>>;
+
+pub struct DrmBackend {
+    session: LibSeatSession,
+    input: Libinput,
+    device: DrmDevice,
+    surface: BufferedSurface,
+    renderer: GlesRenderer,
+    output: Output,
+    damage_tracker: OutputDamageTracker,
+    crtc: crtc::Handle,
+    submitted_frames: u64,
+    vblanks: u64,
+    pending_frame_callbacks: BTreeMap<u64, Vec<Window>>,
+}
+
+impl DrmBackend {
+    fn render(&mut self, data: &mut CalloopData) -> Result<(), Box<dyn Error>> {
+        if !self.device.is_active() || !self.session.is_active() {
+            return Ok(());
+        }
+
+        let (sync, damage) = {
+            let (mut buffer, age) = self.surface.next_buffer()?;
+            let mut framebuffer = self.renderer.bind(&mut buffer)?;
+            let result = smithay::desktop::space::render_output::<
+                _,
+                WaylandSurfaceRenderElement<GlesRenderer>,
+                _,
+                _,
+            >(
+                &self.output,
+                &mut self.renderer,
+                &mut framebuffer,
+                1.0,
+                age as usize,
+                [&data.state.space],
+                &[],
+                &mut self.damage_tracker,
+                [0.02, 0.08, 0.15, 1.0],
+            )?;
+            (result.sync, result.damage.cloned())
+        };
+
+        let frame = self.submitted_frames + 1;
+        self.surface.queue_buffer(Some(sync), damage, frame)?;
+        self.pending_frame_callbacks.insert(
+            frame,
+            data.state.space.elements().cloned().collect::<Vec<_>>(),
+        );
+        self.submitted_frames = frame;
+        if frame == 1 {
+            tracing::info!("primeiro quadro DRM submetido ao KMS");
+        }
+        data.display_handle.flush_clients()?;
+        Ok(())
+    }
+
+    fn send_frame_callbacks(
+        &mut self,
+        frame: u64,
+        data: &mut CalloopData,
+    ) -> Result<(), Box<dyn Error>> {
+        let Some(windows) = self.pending_frame_callbacks.remove(&frame) else {
+            tracing::warn!(frame, "quadro DRM concluído sem snapshot de callbacks");
+            return Ok(());
+        };
+        if !windows.is_empty() {
+            tracing::debug!(
+                frame,
+                windows = windows.len(),
+                "callbacks do quadro DRM enviados após VBlank"
+            );
+        }
+        let state = &mut data.state;
+        for window in windows {
+            window.send_frame(
+                &self.output,
+                state.start_time.elapsed(),
+                Some(Duration::ZERO),
+                |_, _| Some(self.output.clone()),
+            );
+        }
+        state.space.refresh();
+        state.popups.cleanup();
+        data.display_handle.flush_clients()?;
+        Ok(())
+    }
+
+    fn vblank(&mut self, data: &mut CalloopData) {
+        let frame = match self.surface.frame_submitted() {
+            Ok(Some(frame)) => {
+                self.vblanks += 1;
+                tracing::debug!(
+                    frame,
+                    vblanks = self.vblanks,
+                    submitted_frames = self.submitted_frames,
+                    "VBlank DRM concluiu quadro submetido"
+                );
+                if self.vblanks == 1 || self.vblanks % 60 == 0 {
+                    tracing::info!(frame, vblanks = self.vblanks, "marco de apresentação DRM");
+                }
+                frame
+            }
+            Ok(None) => {
+                tracing::warn!("VBlank DRM sem quadro pendente; evento ignorado");
+                return;
+            }
+            Err(error) => {
+                tracing::error!(%error, "falha ao concluir quadro DRM no VBlank");
+                data.state.loop_signal.stop();
+                return;
+            }
+        };
+        if let Err(error) = self.send_frame_callbacks(frame, data) {
+            tracing::error!(%error, "falha ao enviar callbacks de quadro no DRM");
+            data.state.loop_signal.stop();
+            return;
+        }
+        if let Err(error) = self.render(data) {
+            tracing::error!(%error, "falha ao renderizar no VBlank DRM");
+            data.state.loop_signal.stop();
+        }
+    }
+}
+
+struct OutputSelection {
+    connector: connector::Info,
+    crtc: crtc::Handle,
+    mode: smithay::reexports::drm::control::Mode,
+}
+
+fn select_output(device: &DrmDevice) -> Result<OutputSelection, Box<dyn Error>> {
+    let resources = device.resource_handles()?;
+    for connector_handle in resources.connectors() {
+        let connector = match device.get_connector(*connector_handle, false) {
+            Ok(connector) => connector,
+            Err(error) => {
+                tracing::warn!(%error, ?connector_handle, "falha ao consultar conector DRM");
+                continue;
+            }
+        };
+        if connector.state() != connector::State::Connected || connector.modes().is_empty() {
+            continue;
+        }
+        let Some(mode) = connector.modes().first().copied() else {
+            continue;
+        };
+
+        let current_crtc = connector
+            .current_encoder()
+            .and_then(|encoder| device.get_encoder(encoder).ok())
+            .and_then(|encoder| encoder.crtc());
+        let crtc = if let Some(crtc) = current_crtc {
+            Some(crtc)
+        } else {
+            connector.encoders().iter().find_map(|encoder| {
+                device.get_encoder(*encoder).ok().and_then(|encoder| {
+                    resources
+                        .filter_crtcs(encoder.possible_crtcs())
+                        .first()
+                        .copied()
+                })
+            })
+        };
+        if let Some(crtc) = crtc {
+            return Ok(OutputSelection {
+                connector,
+                crtc,
+                mode,
+            });
+        }
+    }
+    Err("nenhum conector DRM conectado com modo e CRTC compatíveis".into())
+}
+
+fn drm_path(session: &LibSeatSession) -> Result<PathBuf, Box<dyn Error>> {
+    if let Some(path) = std::env::var_os("FW_DRM_DEVICE") {
+        return Ok(PathBuf::from(path));
+    }
+    udev::primary_gpu(session.seat())?.ok_or_else(|| {
+        format!(
+            "nenhum dispositivo DRM encontrado no seat {}",
+            session.seat()
+        )
+        .into()
+    })
+}
+
+pub fn init_drm(
+    event_loop: &mut EventLoop<CalloopData>,
+    data: &mut CalloopData,
+) -> Result<(), Box<dyn Error>> {
+    let (session, session_notifier) = LibSeatSession::new()?;
+    if !session.is_active() {
+        return Err(
+            "a sessão libseat não está ativa; execute o backend DRM diretamente em uma TTY ativa"
+                .into(),
+        );
+    }
+    let path = drm_path(&session)?;
+    let mut session_for_open = session.clone();
+    let fd = session_for_open.open(&path, OFlags::RDWR | OFlags::CLOEXEC)?;
+    let drm_fd = DrmDeviceFd::new(DeviceFd::from(fd));
+    let (mut device, device_notifier) = DrmDevice::new(drm_fd, true)?;
+    let selection = select_output(&device)?;
+    let connector_name = selection.connector.to_string();
+    let physical_size = selection
+        .connector
+        .size()
+        .map(|(width, height)| (width as i32, height as i32))
+        .unwrap_or((0, 0));
+    let (width, height) = selection.mode.size();
+    let mode = Mode {
+        size: (i32::from(width), i32::from(height)).into(),
+        refresh: (selection.mode.vrefresh() * 1000) as i32,
+    };
+    let output = Output::new(
+        connector_name.clone(),
+        PhysicalProperties {
+            size: physical_size.into(),
+            subpixel: Subpixel::Unknown,
+            make: "fast-wayland".into(),
+            model: "DRM/KMS".into(),
+        },
+    );
+    let _global = output.create_global::<Compositor>(&data.display_handle);
+    output.change_current_state(
+        Some(mode),
+        Some(Transform::Normal),
+        None,
+        Some((0, 0).into()),
+    );
+    output.set_preferred(mode);
+    data.state.space.map_output(&output, (0, 0));
+
+    let drm_surface: DrmSurface = device.create_surface(
+        selection.crtc,
+        selection.mode,
+        &[selection.connector.handle()],
+    )?;
+    let gbm = GbmDevice::new(device.device_fd().clone())?;
+    let renderer = fw_drm_sys::create_renderer(gbm.clone())?;
+    let formats = renderer
+        .egl_context()
+        .dmabuf_render_formats()
+        .iter()
+        .copied()
+        .collect::<Vec<_>>();
+    let allocator = GbmAllocator::new(gbm, GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
+    let surface = GbmBufferedSurface::new(
+        drm_surface,
+        allocator,
+        &[Fourcc::Argb8888, Fourcc::Xrgb8888],
+        formats,
+    )?;
+
+    let mut input = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
+    input
+        .udev_assign_seat(&session.seat())
+        .map_err(|()| "falha ao associar libinput ao seat da sessão")?;
+    let input_backend = LibinputInputBackend::new(input.clone());
+
+    let damage_tracker = OutputDamageTracker::from_output(&output);
+    let backend: SharedDrmBackend = Rc::new(RefCell::new(Some(DrmBackend {
+        session,
+        input,
+        device,
+        surface,
+        renderer,
+        output,
+        damage_tracker,
+        crtc: selection.crtc,
+        submitted_frames: 0,
+        vblanks: 0,
+        pending_frame_callbacks: BTreeMap::new(),
+    })));
+    data.drm_backend = Some(Rc::clone(&backend));
+
+    let device_backend = Rc::clone(&backend);
+    event_loop.handle().insert_source(
+        device_notifier,
+        move |event, metadata, data| match event {
+            DrmEvent::VBlank(crtc) => {
+                let mut slot = device_backend.borrow_mut();
+                let Some(backend) = slot.as_mut() else {
+                    return;
+                };
+                if crtc == backend.crtc {
+                    if let Some(metadata) = metadata {
+                        tracing::trace!(sequence = metadata.sequence, "evento de página KMS");
+                    }
+                    backend.vblank(data);
+                }
+            }
+            DrmEvent::Error(error) => {
+                tracing::error!(%error, "erro no dispositivo DRM");
+                data.state.loop_signal.stop();
+            }
+        },
+    )?;
+
+    let session_backend = Rc::clone(&backend);
+    event_loop
+        .handle()
+        .insert_source(session_notifier, move |event, _, data| {
+            let mut slot = session_backend.borrow_mut();
+            let Some(backend) = slot.as_mut() else {
+                return;
+            };
+            match event {
+                SessionEvent::PauseSession => {
+                    tracing::info!("sessão libseat pausada; dispositivos DRM/libinput suspensos");
+                    backend.input.suspend();
+                    backend.device.pause();
+                }
+                SessionEvent::ActivateSession => {
+                    if let Err(error) = backend.device.activate(false) {
+                        tracing::error!(%error, "falha ao reativar dispositivo DRM");
+                        data.state.loop_signal.stop();
+                        return;
+                    }
+                    if let Err(error) = backend.surface.surface().reset_state() {
+                        tracing::error!(%error, "falha ao restaurar estado KMS");
+                        data.state.loop_signal.stop();
+                        return;
+                    }
+                    if backend.input.resume().is_err() {
+                        tracing::error!("falha ao reativar libinput");
+                        data.state.loop_signal.stop();
+                        return;
+                    }
+                    tracing::info!("sessão libseat reativada");
+                    if let Err(error) = backend.render(data) {
+                        tracing::error!(%error, "falha ao renderizar após retorno da sessão");
+                        data.state.loop_signal.stop();
+                    }
+                }
+            }
+        })?;
+
+    event_loop
+        .handle()
+        .insert_source(input_backend, |event, _, data| {
+            data.state.process_input_event(event);
+        })?;
+
+    let initial_backend = Rc::clone(&backend);
+    event_loop
+        .handle()
+        .insert_source(Timer::immediate(), move |_, _, data| {
+            let mut slot = initial_backend.borrow_mut();
+            if let Some(backend) = slot.as_mut() {
+                if let Err(error) = backend.render(data) {
+                    tracing::error!(%error, "falha ao apresentar quadro DRM inicial");
+                    data.state.loop_signal.stop();
+                }
+            }
+            TimeoutAction::Drop
+        })?;
+
+    let atomic = backend
+        .borrow()
+        .as_ref()
+        .map(|backend| backend.device.is_atomic());
+    tracing::info!(
+        device = %path.display(),
+        connector = %connector_name,
+        width,
+        height,
+        refresh_hz = selection.mode.vrefresh(),
+        atomic,
+        "backend DRM/KMS + libseat + libinput pronto"
+    );
+    Ok(())
+}
+
+pub fn shutdown(data: &mut CalloopData) {
+    let Some(shared) = data.drm_backend.take() else {
+        return;
+    };
+    let backend = shared.borrow_mut().take();
+    if let Some(mut backend) = backend {
+        backend.input.suspend();
+        backend.device.pause();
+        drop(backend);
+        tracing::info!("recursos DRM/GBM/EGL liberados antes do fechamento da sessão libseat");
+    }
+}

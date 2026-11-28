@@ -32,7 +32,18 @@ scripts/hw-test.sh
 FW_HW_TIMEOUT=20m scripts/hw-test.sh
 ```
 
-Os binários podem ser substituídos por `FW_COMPOSITOR_BIN`, `FW_TESTCLIENT_BIN` e `FW_SHELL_HOST_BIN`; seus caminhos padrão ficam em `target/debug/`. Os casos M0-05, M0-06 e M0-07 usam os três no backend aninhado: validam, respectivamente, alpha/input, z-order/oclusão/hit-test e 120 transações de geometria com captura quadro a quadro. A M0-07 também faz uma segunda execução sem readback para medir a latência da transação separadamente.
+Os binários podem ser substituídos por `FW_COMPOSITOR_BIN`, `FW_TESTCLIENT_BIN` e `FW_SHELL_HOST_BIN`; seus caminhos padrão ficam em `target/debug/`. Os casos M0-05, M0-06 e M0-07 usam os três no backend aninhado: validam, respectivamente, alpha/input, z-order/oclusão/hit-test e 120 transações de geometria com captura quadro a quadro. A M0-07 também faz uma segunda execução sem readback para medir a latência da transação separadamente. `m0-08-control-winit.sh` faz regressão do controle remoto e do socket `0600` sem alegar cobertura DRM.
+
+O caso `m0-08-drm-tty.sh` é destrutivo e retorna **SKIP** sem opt-in. Para executá-lo de uma TTY real e livre, com cliente real e três encerramentos (atalho, SSH e watchdog), use:
+
+```sh
+FW_DRM_TTY_TEST=1 \
+FW_DRM_SSH_TARGET=usuario@host \
+FW_DRM_RESTORE_VT=2 \
+scripts/hw-test.sh
+```
+
+`FW_DRM_RESTORE_VT` deve ser o VT do desktop de origem, diferente da TTY de teste. O runner valida SSH antes de abrir DRM, exige um buffer do cliente confirmado após VBlank, mantém watchdog independente e restaura o VT inclusive no timeout. Um SKIP ou a regressão winit não valida DRM/libinput físico.
 
 **Segurança obrigatória:** antes de uma sessão TTY, mantenha acesso SSH de outra máquina ou o atalho `Ctrl+Alt+Shift+Esc` e watchdog ativos. O runner não substitui essas proteções. Preferir compositor aninhado para testes que não exigem DRM.
 
@@ -49,7 +60,7 @@ A ausência de testes é informada e não finge cobertura. Para marcar um protoc
 
 ## Contrato dos casos de teste
 - Cada arquivo `.sh` é executado com Bash a partir da raiz do repositório.
-- Retorno `0` significa sucesso; qualquer outro código significa falha.
+- Retorno `0` significa sucesso; `77` registra **SKIP** por pré-requisito explícito ausente (sem alegar cobertura); qualquer outro código significa falha.
 - `FW_SUITE_TEST_NAME` contém o nome do caso e `FW_SUITE_LOG_DIR`, o diretório da execução.
 - O runner captura stdout/stderr em `<nome>.log` e o resultado em `<nome>.result` sob `target/`.
 - Timeouts usam SIGTERM seguido de SIGKILL após 10 segundos e fazem a suíte falhar.

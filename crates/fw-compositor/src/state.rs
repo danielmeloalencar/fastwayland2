@@ -54,7 +54,7 @@ impl Compositor {
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
         let mut seat_state = SeatState::new();
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
-        let mut seat = seat_state.new_wl_seat(&display_handle, "fw-winit");
+        let mut seat = seat_state.new_wl_seat(&display_handle, "fast-wayland");
         seat.add_keyboard(Default::default(), 200, 25)?;
         seat.add_pointer();
 

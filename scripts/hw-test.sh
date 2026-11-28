@@ -12,6 +12,7 @@ Uso: scripts/hw-test.sh [--list]
 
 Executa todos os testes de hardware em tests/hardware/*.sh, em ordem lexical.
 Cada teste recebe FW_SUITE_LOG_DIR e FW_SUITE_TEST_NAME e deve retornar 0 no sucesso.
+Retorno 77 registra SKIP explícito, sem fingir cobertura nem falhar a suíte.
 Logs e resultados ficam em target/hw-test/<execução>/.
 
 Variáveis:

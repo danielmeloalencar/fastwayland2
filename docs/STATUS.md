@@ -8,10 +8,10 @@ Atualizado: 2026-11-28  ·  Feito: 7/84
 - **M7-06** · CI: build, testes, lint, tipos gerados, conformance, empacotamento [C][S]
 
 ## Em andamento
-- M0-08 · Spike S5: backend DRM/KMS + libseat + libinput no hardware real com watchdog e saída de emergência [C] `~ @kimi 2026-11-28`
+- nada
 
 ## Bloqueadas
-- nada
+- M0-08 · Spike S5: backend DRM/KMS + libseat + libinput no hardware real com watchdog e saída de emergência [C]
 
 ## Progresso por marco
 - M0: 7/11

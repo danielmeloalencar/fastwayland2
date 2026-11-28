@@ -10,7 +10,9 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+calloop = { version = "=0.14.4", features = ["signals"] }
+fw-drm-sys = { path = "../fw-drm-sys" }
 fw-ipc = { path = "../fw-ipc" }
-smithay = { version = "=0.7.0", default-features = false, features = ["backend_winit", "wayland_frontend", "desktop"] }
+smithay = { version = "=0.7.0", default-features = false, features = ["backend_drm", "backend_gbm", "backend_libinput", "backend_session_libseat", "backend_udev", "backend_winit", "wayland_frontend", "desktop"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }

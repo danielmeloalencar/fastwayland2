@@ -36,7 +36,7 @@ suite_run() {
   mkdir -p "$log_dir"
   printf '%s: %d teste(s); logs em %s\n' "$suite_name" "${#tests[@]}" "$log_dir"
 
-  local failed=0 test name status
+  local failed=0 skipped=0 passed=0 test name status
   for test in "${tests[@]}"; do
     name="$(basename "$test")"
     printf '\n== %s: %s (timeout %s)\n' "$suite_name" "$name" "$timeout"
@@ -49,7 +49,10 @@ suite_run() {
     ) 2>&1 | tee "$log_dir/$name.log"
     status=${PIPESTATUS[0]}
     set -e
-    if [[ $status -eq 124 || $status -eq 137 ]]; then
+    if [[ $status -eq 77 ]]; then
+      printf 'SKIP: %s (pré-requisito explícito ausente)\n' "$name" | tee "$log_dir/$name.result"
+      ((skipped += 1))
+    elif [[ $status -eq 124 || $status -eq 137 ]]; then
       printf 'TIMEOUT: %s (%s)\n' "$name" "$status" | tee "$log_dir/$name.result"
       failed=1
     elif [[ $status -ne 0 ]]; then
@@ -57,6 +60,7 @@ suite_run() {
       failed=1
     else
       printf 'PASS: %s\n' "$name" | tee "$log_dir/$name.result"
+      ((passed += 1))
     fi
   done
 
@@ -64,5 +68,10 @@ suite_run() {
     printf '\n%s: FALHOU; evidências em %s\n' "$suite_name" "$log_dir" >&2
     return 1
   fi
-  printf '\n%s: PASSOU; evidências em %s\n' "$suite_name" "$log_dir"
+  if [[ $skipped -gt 0 ]]; then
+    printf '\n%s: PASSOU COM SKIPS (%d passaram, %d pularam); cobertura pulada NÃO validada; evidências em %s\n' \
+      "$suite_name" "$passed" "$skipped" "$log_dir"
+  else
+    printf '\n%s: PASSOU (%d testes); evidências em %s\n' "$suite_name" "$passed" "$log_dir"
+  fi
 }
