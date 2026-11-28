@@ -40,7 +40,7 @@ EOF
   exit 1
 fi
 
-for command in cargo ssh socat setsid chvt fgconsole timeout tar; do
+for command in cargo ssh socat setsid chvt fgconsole timeout tar mktemp; do
   command -v "$command" >/dev/null || {
     echo "dependência ausente: $command" >&2
     exit 1
@@ -66,10 +66,11 @@ RUN_ROOT="$ROOT/target/m0-08-tty"
 RUN_DIR="$RUN_ROOT/$RUN_ID"
 ARCHIVE="$RUN_ROOT/$RUN_ID.tar.gz"
 RESULT="$RUN_DIR/m0-08-drm-tty/result.txt"
-SSH_CONTROL_PATH="$RUN_DIR/ssh-control.sock"
+SSH_CONTROL_DIR="$(mktemp -d /tmp/opencode/fw-m0-08.XXXXXXXX)"
+SSH_CONTROL_PATH="$SSH_CONTROL_DIR/s"
 SSH_MASTER_STARTED=0
 mkdir -p "$RUN_DIR"
-chmod 0700 "$RUN_DIR"
+chmod 0700 "$RUN_DIR" "$SSH_CONTROL_DIR"
 
 stop_ssh_master() {
   if [[ "$SSH_MASTER_STARTED" == "1" ]]; then
@@ -78,6 +79,8 @@ stop_ssh_master() {
       >"$RUN_DIR/ssh-master-stop.log" 2>&1 || true
     SSH_MASTER_STARTED=0
   fi
+  rm -f -- "$SSH_CONTROL_PATH" 2>/dev/null || true
+  rmdir -- "$SSH_CONTROL_DIR" 2>/dev/null || true
 }
 
 finalize() {

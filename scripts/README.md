@@ -53,7 +53,7 @@ Depois pressione `Ctrl+Alt+F3`, faça login, entre no repositório e execute:
 scripts/test-m0-08-tty.sh usuario@IP-deste-computador 2
 ```
 
-O segundo argumento é o VT do desktop de origem (padrão `2`). Sem argumentos, o launcher pergunta o destino SSH e usa VT2. Antes de abrir DRM, ele solicita a autenticação SSH interativamente (senha e/ou confirmação da chave do host), abre um `ControlMaster` em diretório privado e reutiliza essa conexão nos comandos não interativos; o master é encerrado na finalização, inclusive em falha. Na primeira sessão, pressione fisicamente `Ctrl+Alt+Shift+Esc` quando solicitado; a segunda sai por SSH; na terceira, aguarde o watchdog sem pressionar nada. Não alterne VTs manualmente.
+O segundo argumento é o VT do desktop de origem (padrão `2`). Sem argumentos, o launcher pergunta o destino SSH e usa VT2. Antes de abrir DRM, ele solicita a autenticação SSH interativamente (senha e/ou confirmação da chave do host), abre um `ControlMaster` em diretório privado de caminho curto sob `/tmp/opencode` e reutiliza essa conexão nos comandos não interativos; o master e o diretório temporário são removidos na finalização, inclusive em falha. Na primeira sessão, pressione fisicamente `Ctrl+Alt+Shift+Esc` quando solicitado; a segunda sai por SSH; na terceira, aguarde o watchdog sem pressionar nada. Não alterne VTs manualmente.
 
 Ao terminar, envie `target/m0-08-tty/latest.tar.gz`; o log principal também fica em `target/m0-08-tty/latest/console.log`. Um sucesso completo fornece a evidência necessária para revisar e desbloquear M0-08; uma falha deve ser enviada da mesma forma.
 

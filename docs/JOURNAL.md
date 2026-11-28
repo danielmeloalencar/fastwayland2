@@ -3,6 +3,10 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-28 · @kimi · M0-08
+- Segunda tentativa do launcher: `target/m0-08-tty/20261128T180709Z-755613/`. A autenticação interativa não chegou a ocorrer: o OpenSSH acrescentou 16 caracteres ao `ControlPath` e rejeitou o socket com 109 bytes (`unix_listener: ... too long for Unix domain socket`), acima do limite de 108 incluindo NUL. Nenhum DRM foi aberto e nenhum VT foi trocado.
+- Correção: `mktemp -d /tmp/opencode/fw-m0-08.XXXXXXXX` com socket `s`, permissão `0700` e remoção na finalização. O caminho de exemplo com o sufixo interno mede 50 bytes. Sintaxe, `--help`, recusa fora de TTY e `scripts/check.sh` verificados; o aceite continua `[!]` até uma nova execução real completa.
+
+### 2026-11-28 · @kimi · M0-08
 - Primeira tentativa do launcher em TTY: `target/m0-08-tty/20261128T175423Z-753367/`. O host `daniel@192.168.1.8` respondeu, mas o preflight não interativo falhou com `Permission denied (publickey,password)`. O pacote contém apenas build e console; nenhum DRM foi aberto e nenhum VT foi trocado, portanto a tentativa não é evidência do backend.
 - Correção do launcher: autenticação SSH inicial interativa, conexão `ControlMaster` persistente em diretório `0700`, reutilização via `FW_DRM_SSH_CONTROL_PATH` e encerramento do master na finalização. O runner recusa um socket de controle inexistente e registra no preflight se reutilizou a conexão.
 - A tarefa continua `[!]`: é necessário repetir o launcher, concluir a autenticação e obter as três sessões reais com atalho, SSH e watchdog. Sintaxe, `--help`, recusa fora de TTY e `scripts/check.sh` verificados; nenhuma cobertura de hardware foi presumida.
