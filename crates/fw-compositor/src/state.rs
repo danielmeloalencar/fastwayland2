@@ -1,0 +1,134 @@
+use std::{error::Error, ffi::OsString, sync::Arc};
+
+use smithay::{
+    desktop::{PopupManager, Space, Window, WindowSurfaceType},
+    input::{Seat, SeatState},
+    reexports::{
+        calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
+        wayland_server::{
+            backend::{ClientData, ClientId, DisconnectReason},
+            protocol::wl_surface::WlSurface,
+            Display, DisplayHandle,
+        },
+    },
+    utils::{Logical, Point},
+    wayland::{
+        compositor::{CompositorClientState, CompositorState},
+        output::OutputManagerState,
+        selection::data_device::DataDeviceState,
+        shell::xdg::XdgShellState,
+        shm::ShmState,
+        socket::ListeningSocketSource,
+    },
+};
+
+use crate::CalloopData;
+
+pub struct Compositor {
+    pub start_time: std::time::Instant,
+    pub socket_name: OsString,
+    pub display_handle: DisplayHandle,
+    pub space: Space<Window>,
+    pub loop_signal: LoopSignal,
+    pub compositor_state: CompositorState,
+    pub xdg_shell_state: XdgShellState,
+    pub shm_state: ShmState,
+    pub _output_manager_state: OutputManagerState,
+    pub seat_state: SeatState<Compositor>,
+    pub data_device_state: DataDeviceState,
+    pub popups: PopupManager,
+    pub seat: Seat<Self>,
+}
+
+impl Compositor {
+    pub fn new(
+        event_loop: &mut EventLoop<CalloopData>,
+        display: Display<Self>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let display_handle = display.handle();
+        let compositor_state = CompositorState::new::<Self>(&display_handle);
+        let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
+        let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
+        let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
+        let mut seat_state = SeatState::new();
+        let data_device_state = DataDeviceState::new::<Self>(&display_handle);
+        let mut seat = seat_state.new_wl_seat(&display_handle, "fw-winit");
+        seat.add_keyboard(Default::default(), 200, 25)?;
+        seat.add_pointer();
+
+        let socket_name = Self::init_wayland_listener(display, event_loop)?;
+        let loop_signal = event_loop.get_signal();
+        Ok(Self {
+            start_time: std::time::Instant::now(),
+            socket_name,
+            display_handle,
+            space: Space::default(),
+            loop_signal,
+            compositor_state,
+            xdg_shell_state,
+            shm_state,
+            _output_manager_state: output_manager_state,
+            seat_state,
+            data_device_state,
+            popups: PopupManager::default(),
+            seat,
+        })
+    }
+
+    fn init_wayland_listener(
+        display: Display<Self>,
+        event_loop: &mut EventLoop<CalloopData>,
+    ) -> Result<OsString, Box<dyn Error>> {
+        let listening_socket = ListeningSocketSource::new_auto()?;
+        let socket_name = listening_socket.socket_name().to_os_string();
+        let loop_handle = event_loop.handle();
+
+        loop_handle.insert_source(listening_socket, |client_stream, _, data| {
+            if let Err(error) = data
+                .display_handle
+                .insert_client(client_stream, Arc::new(ClientState::default()))
+            {
+                tracing::error!(%error, "falha ao aceitar cliente Wayland");
+            }
+        })?;
+
+        loop_handle.insert_source(
+            Generic::new(display, Interest::READ, Mode::Level),
+            |_, display, data| {
+                if let Err(error) = fw_ipc::dispatch_clients(display, &mut data.state) {
+                    tracing::error!(%error, "falha ao despachar clientes Wayland");
+                    data.state.loop_signal.stop();
+                }
+                if let Err(error) = data.display_handle.flush_clients() {
+                    tracing::error!(%error, "falha ao enviar eventos após dispatch");
+                }
+                Ok(PostAction::Continue)
+            },
+        )?;
+        Ok(socket_name)
+    }
+
+    pub fn surface_under(
+        &self,
+        position: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        self.space
+            .element_under(position)
+            .and_then(|(window, location)| {
+                window
+                    .surface_under(position - location.to_f64(), WindowSurfaceType::ALL)
+                    .map(|(surface, point)| (surface, (point + location).to_f64()))
+            })
+    }
+}
+
+#[derive(Default)]
+pub struct ClientState {
+    pub compositor_state: CompositorClientState,
+}
+
+impl ClientData for ClientState {
+    fn initialized(&self, _client_id: ClientId) {}
+
+    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+}

@@ -2,6 +2,13 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-28 · @kimi · M0-04
+- Feito: spike winit/calloop com Smithay `=0.7.0`, socket Wayland, xdg-shell, popups, data-device, renderização GLES, ponteiro, eixos e foco por clique; `--command` exporta o socket para clientes.
+- Compatibilidade real: `gnome-text-editor` (`org.gnome.TextEditor`) e `kate` (`org.kde.kate`) mapearam buffers e receberam foco de teclado. A mudança GTK→Qt produziu `wl_keyboard.leave` no GTK; evidências em `target/m0-04/final/` pelo teste `tests/hardware/m0-04-winit.sh`.
+- Descoberta: um `dbus-run-session` novo deixou os dois aplicativos esperando a ativação de portais/serviço de segredos; reutilizar o barramento da sessão gráfica existente tornou o teste imediato e reproduzível. Isso não era falha do compositor.
+- Toolchain: Rust 1.85.1 mantido; `calloop=0.14.4` e `wayland-protocols=0.32.12` no grafo compatível. O único `unsafe`, necessário ao `NoIoDrop<Display>`, ficou isolado e documentado em `fw_ipc::dispatch_clients`.
+- Verificação: teste aninhado verde (`toplevels=2`, `focus_changes=2`), clippy com warnings como erros verde. Sem DRM/KMS e sem simular cobertura dos demais comportamentos da matriz COMPAT.
+
 ### 2026-11-28 · @kimi · M0-03
 - Feito: bootstrap não destrutivo por padrão e `fw doctor` com diagnóstico humano/Markdown; ADR-000 registra pacotes, hardware, versões e 55 protocolos XML reais.
 - Ambiente: 20 dependências obrigatórias já instaladas; nenhuma instalação executada. WebKitGTK 2.54.3, WPE 2.48.3, Mesa 25.0.7, libinput 1.28.1 e Rust 1.85.1 confirmados.

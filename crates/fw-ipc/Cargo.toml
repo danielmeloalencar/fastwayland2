@@ -8,3 +8,7 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+calloop = "0.14.4"
+wayland-server = "0.31.14"

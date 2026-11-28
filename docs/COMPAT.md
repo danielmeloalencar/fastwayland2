@@ -8,9 +8,9 @@ Abrir/fechar · Mover pela barra (CSD/SSD) · Redimensionar (bordas/cantos) · M
 ## Apps de referência
 | Classe | App (pacote Debian) | Decoração esperada | Status |
 |---|---|---|---|
-| GNOME/GTK4+libadwaita | gnome-text-editor, nautilus, gnome-calculator, gnome-control-center, gnome-system-monitor, loupe | CSD | – |
+| GNOME/GTK4+libadwaita | gnome-text-editor, nautilus, gnome-calculator, gnome-control-center, gnome-system-monitor, loupe | CSD | M0-04: gnome-text-editor abrir/foco ✓; demais apps e comportamentos – |
 | GTK3 | mousepad, evince/papers, gimp, inkscape | CSD/SSD | – |
-| Qt6/Qt5 | kate, dolphin, vlc, qterminal, okular | SSD (xdg-decoration/KDE) ou CSD fallback | – |
+| Qt6/Qt5 | kate, dolphin, vlc, qterminal, okular | SSD (xdg-decoration/KDE) ou CSD fallback | M0-04: kate abrir/foco ✓; demais apps e comportamentos – |
 | Navegadores | firefox-esr, chromium | CSD (com opção SSD) | – |
 | Office | libreoffice (gtk3 / qt6 / kf6) | SSD/CSD | – |
 | Terminais/X11 | xterm, xeyes, xclock | X11 | – |
