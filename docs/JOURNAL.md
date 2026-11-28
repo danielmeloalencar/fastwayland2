@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-28 · @kimi · M0-02
+- Feito: `status.py --check` detecta STATUS obsoleto sem regravá-lo; testes próprios integrados ao check.
+- Runners: hardware e conformidade com descoberta de casos, build sob demanda, timeout, continuação após falha e evidências por teste; documentação em `scripts/README.md`.
+- Verificação: sucesso, falha e timeout exercitados com casos temporários; `scripts/check.sh` verde. Nenhum teste real de hardware/protocolo existente ainda.
+
 ### 2026-11-28 · @kimi · M0-01
 - Feito: workspaces Rust e pnpm compiláveis; sete crates; pacotes core/react/vue/vanilla/fw-mock; north-star incluído no typecheck; toolchain, licenças e lockfiles adicionados.
 - Contrato: stubs `.d.ts` temporários validam todo o north-star contra `SDK-API.md`; lacunas de tipos e props documentadas e ADR-006 criado. Remoção dos stubs registrada na M1-04.

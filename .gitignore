@@ -5,3 +5,4 @@ viewport-use-como-referencia
 **/dist/
 **/.vite/
 **/*.tsbuildinfo
+**/__pycache__/

@@ -56,7 +56,7 @@ Toda tarefa que dá ao compositor uma capacidade nova entrega **juntas**: (C) Ru
 3b. **Consulte a referência:** busque em `viewport-use-como-referencia/` como cada parte da
     tarefa foi resolvida e preencha "Referência consultada" em `tasks/<ID>.md` antes de codar.
 4. Implemente em branch `task/<ID>`; commits `<ID>: …`.
-5. Rode `scripts/check.sh` (verde obrigatório). Testes que exigem GPU/TTY: `scripts/hw-test.sh`, com evidência no log da tarefa.
+5. Rode `scripts/check.sh` (verde obrigatório; também detecta STATUS desatualizado sem regravá-lo). Testes que exigem GPU/TTY: `scripts/hw-test.sh`, com evidência no log da tarefa. Conformidade: `scripts/conformance.sh`. Contrato, logs e segurança dos runners: `scripts/README.md`.
 6. Feche: `[x]`, `python3 scripts/status.py` (regenera STATUS), entrada no JOURNAL, commit `done: <ID>`.
 7. Travou: troque para `[!]`, registre sintoma/hipóteses/tentativas no JOURNAL, crie tarefa filha se preciso.
 Trabalho novo descoberto vai para o ROADMAP (formato abaixo), nunca para TODOs soltos.
@@ -92,5 +92,6 @@ packages/  core react vue vanilla fw-mock create-fast-wayland
 examples/  minimal-wm  win11
 docs/      STATUS JOURNAL ARCHITECTURE ROADMAP PROTOCOLS COMPAT spec/{SDK-API.md,north-star/} adr/
 tasks/     _TEMPLATE.md <ID>.md
-scripts/   check.sh status.py hw-test.sh conformance.sh bootstrap-trixie.sh
+scripts/   check.sh status.py hw-test.sh conformance.sh bootstrap-trixie.sh README.md lib/ tests/
+tests/     hardware/ conformance/
 ```

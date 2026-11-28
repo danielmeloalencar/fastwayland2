@@ -2,7 +2,8 @@
 # Verificação única para agentes e CI. Cresce junto com o repositório.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-echo "== roadmap";  python3 scripts/status.py --check
+echo "== roadmap + STATUS"; python3 scripts/status.py --check
+echo "== scripts"; python3 -m unittest discover -s scripts/tests -p '*_test.py'
 if [ -f Cargo.toml ]; then
   echo "== rust"; cargo fmt --all -- --check
   cargo clippy --workspace --all-targets -- -D warnings
