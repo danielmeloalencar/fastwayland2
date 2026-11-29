@@ -3,6 +3,7 @@ viewport-use-como-referencia
 /target/
 **/node_modules/
 **/dist/
+examples/win11/bundle/
 **/.vite/
 **/*.tsbuildinfo
 **/__pycache__/

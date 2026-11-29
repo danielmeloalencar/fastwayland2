@@ -1,3 +1,4 @@
 packages:
   - packages/*
   - docs/spec/north-star
+  - examples/win11

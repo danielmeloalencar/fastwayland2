@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 import type * as React from "react";
+import { createRoot } from "react-dom/client";
 import { visibleRegions, regionsToClipPath } from "@fast-wayland/core";
 import type {
   DesktopOptions,
@@ -382,14 +383,34 @@ const WindowContext = createContext<WindowState | null>(null);
 
 export const defineDesktop = (options: DesktopOptions): DesktopOptions => options;
 
+const mounted = new WeakMap<Element, { render(app: ReactNode): void }>();
+
 export const Shell = {
-  mount(_app: ReactNode, options?: DesktopOptions): void {
+  mount(app: ReactNode, options?: DesktopOptions): void {
     if (options) {
       setMockState({
         decorations: options.decorations,
         onWindowRequest: options.onWindowRequest,
       });
     }
+    // O host cria uma WebView por output; um único mount por documento é o
+    // contrato de `Shell.mount`. O React renderiza na árvore do documento e
+    // as fontes fw:// ficam vivas atrás dos buracos do compositor.
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    let host = document.getElementById("fw-root");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "fw-root";
+      host.style.cssText = "position:fixed;inset:0;overflow:hidden;";
+      document.body.appendChild(host);
+    }
+    let root = mounted.get(host);
+    if (!root) {
+      const reactRoot = createRoot(host);
+      root = { render: (tree: ReactNode) => reactRoot.render(tree) };
+      mounted.set(host, root);
+    }
+    root.render(app);
   },
 };
 
