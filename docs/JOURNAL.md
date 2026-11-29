@@ -2,6 +2,12 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-07
+- CSD de produção completou o mecanismo: `window geometry`/`bufferInsets` lidos do cache do Smithay e publicados no snapshot; hit-test corrigido para a origem do buffer (o `map_element` do Smithay posiciona a window geometry, não o buffer). `constraints` min/max também passaram a vir do cache.
+- `move`/`resize` de clientes agora validam serial e foco e instalam um `PointerGrab`; eventos `grab` com fases start/move/end, `window-menu` em coords do output e `window-request` para min/max/fullscreen chegam ao host pelo IPC v1. O SDK expõe `receiveEvent()` e alimenta `useWindowGrab`, `useWindowMenuRequests` e `onWindowRequest`; `fw-mock` registra os eventos. Novos testes unitários e `GrabPhase` nos tipos gerados.
+- Dois bugs encontrados e corrigidos durante o ensaio: deadlock no release do grab (`seat.get_pointer()` dentro do callback que já mantinha o mutex do ponteiro) e restauração indevida da posição em `unset`, que desfazia o move/resize. Também foi encontrado um `fw-compositor` orfão da smoke M1-01 (~6h) — encerrado.
+- Evidência: `target/m1-07/csd8/result.txt` (`grab_move=ok`, `grab_resize=ok`, `window_menu=ok`, `state_requests=ok`, `events_in_shell=ok`), `target/m1-07/real1/` (gnome-text-editor move) e `real2/` (kate CSD resize). `scripts/check.sh` verde; STATUS regenerado. Política deny assíncrona, desmapear minimizados e matriz COMPAT nível 1 ficam para M2/M1-11.
+
 ### 2026-11-29 · @opencode · done M1-06
 - Decoração em produção segundo ADR-005: globals xdg-decoration/KDE sempre visíveis, config `auto|server|client`; `auto` dá SSD a quem negocia xdg-decoration sem pedir (Qt), honra `ClientSide` de quem pede (Chromium), ignora `unset_mode` do Qt para não trocar o modo e não reconfigura em `request_mode` KDE (evita o loop medido em M0-09). Quem não negocia fica `client`.
 - Snapshot real via fw-ipc v1: compositor publica janelas com `decorations`, host entrega `window.fw.receive(json)` no WebView, SDK aplica em `WindowState`. Evidência `target/m1-06/decorations5/`: `gnome_decorations=client`, `qt_decorations=server`, `sdk_snapshot=ok`. Teste unitário no fw-mock cobre o mapeamento.
