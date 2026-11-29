@@ -74,6 +74,20 @@ FW_DRM_LIBSEAT_BACKEND=logind FW_DRM_TTY_FULL=1 \
   scripts/test-m0-08-tty.sh --full usuario@host 2
 ```
 
+Para não decorar os comandos, existem dois scripts separados:
+
+```sh
+# host, via SSH same-host, ANTES da TTY:
+scripts/m0-08-host-monitor.sh start
+# ... ensaio na TTY ...
+scripts/m0-08-host-monitor.sh stop
+
+# TTY física (confirmação final "SIM"):
+scripts/m0-08-full-tty.sh [usuario@IP] [VT-do-desktop]
+```
+
+`start` grava `target/m0-08-monitor/latest/journal.log` e `sampler.log`; o sampler root exige `sudo -n`. O script da TTY exige TTY real, `sshd` ativo, GNOME ativo no VT de restauração, strace e força `LIBSEAT_BACKEND=logind`.
+
 A interface inferior do runner permanece documentada:
 
 ```sh

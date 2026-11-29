@@ -6,3 +6,7 @@ viewport-use-como-referencia
 **/.vite/
 **/*.tsbuildinfo
 **/__pycache__/
+
+# Evidências locais do ensaio M0-08
+journal.log
+sampler.log

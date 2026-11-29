@@ -3,6 +3,9 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Criados dois scripts separados para reduzir erro operacional: `scripts/m0-08-host-monitor.sh start|stop` (host via SSH: journal do logind/gdm + sampler de VT/clients/sessões) e `scripts/m0-08-full-tty.sh` (TTY física: pré-voo, confirmação `SIM`, backend logind forçado e chamada do modo completo). Nenhum foi executado em hardware pelo agente.
+
+### 2026-11-29 · @opencode · M0-08
 - Gate explícito do ensaio completo implementado, pendente de revisão do usuário antes de qualquer execução: launcher exige `--full` **e** `FW_DRM_TTY_FULL=1`; runner rejeita modos conflitantes e continua com default de sonda. `FW_DRM_LIBSEAT_LOG_LEVEL` pode ser repassado se a linha C da libseat for desejada. Strace ampliado já é padrão. Simulações mock cobrem a dupla confirmação. Nenhum hardware foi tocado.
 
 ### 2026-11-29 · @opencode · M0-08
