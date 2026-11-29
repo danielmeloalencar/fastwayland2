@@ -28,7 +28,7 @@ Princípio: **fatias verticais**. SDK e desktop de exemplo crescem junto com o c
 - [x] M1-05 · Buracos e recorte de oclusão em produção (conforme ADR-003/004) [C][S] · deps: M1-03, M1-04 · aceite: critérios de M0-06 e M0-07 em produção
 - [x] M1-06 · xdg-shell completo + xdg-decoration + KDE server decoration + política `decorations` [C][S] · deps: M1-01, M1-04 · aceite: GNOME app → `client`, Qt app → `server`; `win.decorations` correto no SDK
 - [x] M1-07 · Corretude CSD: window geometry/insets, input regions, pedidos move/resize/show_window_menu/min/max/fullscreen → eventos e política [C][S] · deps: M1-06 · aceite: libadwaita e Qt-CSD movem/redimensionam/abrem menu; eventos chegam ao mock
-- [ ] M1-08 · Seat: libinput, keymaps (ABNT2/US), repeat, cursor-shape, cursor do shell via CSS [C] · deps: M1-01 · aceite: digitar/mover em clientes e no shell
+- [~ @opencode 2026-11-29] M1-08 · Seat: libinput, keymaps (ABNT2/US), repeat, cursor-shape, cursor do shell via CSS [C] · deps: M1-01 · aceite: digitar/mover em clientes e no shell
 - [ ] M1-09 · Backend DRM/KMS produtivo: libseat, hotplug, multi-output, watchdog, atalho de emergência, sessão `.desktop` [C] · deps: M0-08, M1-01 · aceite: sessão iniciável do display manager e encerrável; hotplug sem crash
 - [ ] M1-10 · `examples/win11` nasce: cópia do north-star + wallpaper, taskbar listando janelas, decoração com `Window.Frame` [E] · deps: M1-05, M1-06 · aceite: roda em `fw dev` com 3 apps (GNOME, Qt, GTK3)
 - [ ] M1-11 · **Gate G1** — esqueleto vertical no hardware real com matriz COMPAT nível 1 (abrir/fechar/mover/redimensionar) [C][S][E] · deps: M1-07, M1-08, M1-09, M1-10 · aceite: COMPAT atualizado; demonstração registrada
