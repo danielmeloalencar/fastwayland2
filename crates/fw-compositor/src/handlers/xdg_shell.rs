@@ -128,7 +128,9 @@ impl XdgShellHandler for Compositor {
                 .and_then(|data| data.app_id.clone())
         });
         tracing::info!(surface = ?surface.wl_surface().id(), app_id, "app_id do toplevel alterado");
-        if app_id.as_deref() == Some("dev.fast_wayland.Shell") {
+        let legacy = app_id.as_deref() == Some("dev.fast_wayland.Shell")
+            && std::env::var_os("FW_LEGACY_SHELL_APP_ID").is_some();
+        if self.is_privileged_surface(surface.wl_surface()) || legacy {
             self.shell_surface = Some(surface.wl_surface().clone());
             if let Some(window) = mapped_window(&self.space, surface.wl_surface()) {
                 window.set_activated(false);

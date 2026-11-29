@@ -4,6 +4,7 @@ mod drm;
 mod geometry;
 mod handlers;
 mod input;
+mod shell;
 mod spike;
 mod state;
 mod winit;
@@ -158,6 +159,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(path) = config.control_socket.clone() {
         control::init_control(&mut event_loop, path)?;
     }
+    shell::init_shell_supervisor(&mut event_loop, data.state.shell_socket_name.clone())?;
 
     match backend {
         Backend::Winit => {

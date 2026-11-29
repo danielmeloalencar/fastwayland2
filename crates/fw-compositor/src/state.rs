@@ -9,7 +9,7 @@ use smithay::{
         wayland_server::{
             backend::{ClientData, ClientId, DisconnectReason},
             protocol::wl_surface::WlSurface,
-            Display, DisplayHandle,
+            Display, DisplayHandle, Resource,
         },
     },
     utils::{Logical, Point},
@@ -31,6 +31,7 @@ use crate::{config::Config, geometry::GeometryTransactions, CalloopData};
 pub struct Compositor {
     pub start_time: std::time::Instant,
     pub socket_name: OsString,
+    pub shell_socket_name: OsString,
     pub display_handle: DisplayHandle,
     pub space: Space<Window>,
     pub shell_surface: Option<WlSurface>,
@@ -84,11 +85,12 @@ impl Compositor {
         )?;
         seat.add_pointer();
 
-        let socket_name = Self::init_wayland_listener(display, event_loop)?;
+        let (socket_name, shell_socket_name) = Self::init_wayland_listener(display, event_loop)?;
         let loop_signal = event_loop.get_signal();
         Ok(Self {
             start_time: std::time::Instant::now(),
             socket_name,
+            shell_socket_name,
             display_handle,
             space: Space::default(),
             shell_surface: None,
@@ -111,9 +113,11 @@ impl Compositor {
     fn init_wayland_listener(
         display: Display<Self>,
         event_loop: &mut EventLoop<CalloopData>,
-    ) -> Result<OsString, Box<dyn Error>> {
+    ) -> Result<(OsString, OsString), Box<dyn Error>> {
         let listening_socket = ListeningSocketSource::new_auto()?;
         let socket_name = listening_socket.socket_name().to_os_string();
+        let shell_listener = ListeningSocketSource::new_auto()?;
+        let shell_socket_name = shell_listener.socket_name().to_os_string();
         let loop_handle = event_loop.handle();
 
         loop_handle.insert_source(listening_socket, |client_stream, _, data| {
@@ -122,6 +126,19 @@ impl Compositor {
                 .insert_client(client_stream, Arc::new(ClientState::default()))
             {
                 tracing::error!(%error, "falha ao aceitar cliente Wayland");
+            }
+        })?;
+        // Socket reservado ao shell: clientes comuns nunca o veem. O plano do
+        // shell é identificado pelo ClientState deste listener, não por app_id.
+        loop_handle.insert_source(shell_listener, |client_stream, _, data| {
+            if let Err(error) = data.display_handle.insert_client(
+                client_stream,
+                Arc::new(ClientState {
+                    privileged: true,
+                    ..ClientState::default()
+                }),
+            ) {
+                tracing::error!(%error, "falha ao aceitar cliente Wayland privilegiado");
             }
         })?;
 
@@ -138,7 +155,18 @@ impl Compositor {
                 Ok(PostAction::Continue)
             },
         )?;
-        Ok(socket_name)
+        Ok((socket_name, shell_socket_name))
+    }
+
+    /// Identificação do plano do shell pelo socket privilegiado, não por
+    /// `app_id` (qualquer cliente pode mentir o app_id).
+    pub fn is_privileged_surface(&self, surface: &WlSurface) -> bool {
+        let Ok(client) = self.display_handle.get_client(surface.id()) else {
+            return false;
+        };
+        client
+            .get_data::<ClientState>()
+            .is_some_and(|state| state.privileged)
     }
 
     pub fn raise_shell(&mut self) {
@@ -177,6 +205,8 @@ impl Compositor {
 #[derive(Default)]
 pub struct ClientState {
     pub compositor_state: CompositorClientState,
+    /// Verdadeiro para clientes que chegaram pelo socket reservado ao shell.
+    pub privileged: bool,
 }
 
 impl ClientData for ClientState {

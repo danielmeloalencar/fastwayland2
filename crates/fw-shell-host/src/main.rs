@@ -17,7 +17,7 @@ use webkit6::{
         self,
         cairo::{RectangleInt, Region},
     },
-    gio::ApplicationFlags,
+    gio::{self, ApplicationFlags},
     glib,
     gtk::{self, Application, ApplicationWindow, CssProvider},
     prelude::*,
@@ -82,6 +82,7 @@ enum ShellContent {
     Basic,
     Scene,
     Drag(Rc<RefCell<scene::Rect>>),
+    Bundle,
 }
 
 impl ShellContent {
@@ -90,6 +91,8 @@ impl ShellContent {
             Self::Basic => SHELL_HTML,
             Self::Scene => scene::HTML,
             Self::Drag(_) => drag::HTML,
+            // O conteúdo real vem de fw://, registrado em build_window.
+            Self::Bundle => "",
         }
     }
 
@@ -104,6 +107,7 @@ impl ShellContent {
                 let rect = rect.borrow();
                 vec![scene::Rect::new(rect.x, rect.y, rect.width, 12).to_cairo()]
             }
+            Self::Bundle => vec![],
         }
     }
 
@@ -111,17 +115,19 @@ impl ShellContent {
         if let Self::Drag(rect) = self {
             *rect.borrow_mut() = scene::Rect::new(next.x, next.y, next.width, next.height);
         }
+        // O bundle usa o IPC v1; a geometria do spike não se aplica.
     }
 }
 
 struct Options {
     metrics_file: Option<PathBuf>,
     content: ShellContent,
+    bundle: Option<PathBuf>,
 }
 
 fn usage() {
     println!(
-        "fw-shell-host (spikes M0-05/M0-06/M0-07)\n\nUso:\n  fw-shell-host [--metrics-file <caminho>] [--scene|--drag]\n\nAbre uma WebView WebKitGTK 6.0 transparente e fullscreen. --scene monta três molduras; --drag executa 120 transações de geometria com ack."
+        "fw-shell-host — host do shell fast-wayland (M1)\n\nUso:\n  fw-shell-host [--bundle <diretorio>] [--metrics-file <caminho>] [--scene|--drag]\n\nAbre uma WebView WebKitGTK 6.0 transparente e fullscreen no socket Wayland reservado (WAYLAND_DISPLAY). --bundle carrega <dir>/index.html via fw:// com CSP sem rede. --scene/--drag são modos dos spikes M0."
     );
 }
 
@@ -130,6 +136,7 @@ fn options() -> Result<Option<Options>, String> {
     let mut options = Options {
         metrics_file: None,
         content: ShellContent::Basic,
+        bundle: None,
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -143,12 +150,21 @@ fn options() -> Result<Option<Options>, String> {
                 };
                 options.metrics_file = Some(PathBuf::from(path));
             }
+            "--bundle" => {
+                let Some(path) = args.next() else {
+                    return Err("--bundle exige um diretório".into());
+                };
+                options.bundle = Some(PathBuf::from(path));
+            }
             "--scene" => options.content = ShellContent::Scene,
             "--drag" => {
                 options.content = ShellContent::Drag(Rc::new(RefCell::new(drag::INITIAL_RECT)));
             }
             _ => return Err(format!("argumento desconhecido: {arg}")),
         }
+    }
+    if options.bundle.is_none() {
+        options.bundle = std::env::var_os("FW_SHELL_BUNDLE").map(PathBuf::from);
     }
     Ok(Some(options))
 }
@@ -167,6 +183,9 @@ fn run() -> Result<glib::ExitCode, Box<dyn Error>> {
     let Some(options) = options()? else {
         return Ok(glib::ExitCode::SUCCESS);
     };
+    if let Some(path) = std::env::var_os("FW_SHELL_PID_FILE") {
+        let _ = fs::write(PathBuf::from(path), process::id().to_string());
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -180,12 +199,27 @@ fn run() -> Result<glib::ExitCode, Box<dyn Error>> {
         .flags(ApplicationFlags::NON_UNIQUE)
         .build();
     app.connect_activate(move |app| {
-        build_window(app, options.metrics_file.clone(), options.content.clone());
+        let content = if options.bundle.is_some() {
+            ShellContent::Bundle
+        } else {
+            options.content.clone()
+        };
+        build_window(
+            app,
+            options.metrics_file.clone(),
+            content,
+            options.bundle.clone(),
+        );
     });
     Ok(app.run_with_args(&["fw-shell-host"]))
 }
 
-fn build_window(app: &Application, metrics_file: Option<PathBuf>, content: ShellContent) {
+fn build_window(
+    app: &Application,
+    metrics_file: Option<PathBuf>,
+    content: ShellContent,
+    bundle: Option<PathBuf>,
+) {
     let window = ApplicationWindow::builder()
         .application(app)
         .title("fast-wayland shell")
@@ -258,13 +292,84 @@ fn build_window(app: &Application, metrics_file: Option<PathBuf>, content: Shell
         }
     });
 
+    // Ponte JS de produção: window.fw.command(...) envia ShellMessage::Command.
+    if !content_manager.register_script_message_handler("fw", None) {
+        tracing::error!("não foi possível registrar a ponte fw");
+    }
+    let fw_ipc = Rc::clone(&ipc);
+    content_manager.connect_script_message_received(Some("fw"), move |_, value| {
+        let Some(bytes) = value.to_string_as_bytes() else {
+            tracing::warn!("ponte fw: mensagem sem texto");
+            return;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let message = match fw_ipc::messages::decode(text.as_bytes()) {
+            Ok(message) => message,
+            Err(error) => {
+                tracing::warn!(%error, "ponte fw: mensagem inválida");
+                return;
+            }
+        };
+        if !matches!(message, fw_ipc::messages::ShellMessage::Command { .. }) {
+            tracing::warn!("ponte fw: apenas comandos são aceitos do JS");
+            return;
+        }
+        let packet = match fw_ipc::messages::encode(&message) {
+            Ok(packet) => packet,
+            Err(error) => {
+                tracing::warn!(%error, "ponte fw: falha ao serializar");
+                return;
+            }
+        };
+        if let Some(ipc) = fw_ipc.as_ref() {
+            if let Err(error) = ipc.send(&packet) {
+                tracing::warn!(%error, "ponte fw: falha ao enviar comando");
+            }
+        } else {
+            tracing::warn!("ponte fw: IPC indisponível");
+        }
+    });
+
     let web_view = WebView::builder()
         .user_content_manager(&content_manager)
         .build();
     web_view.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
     web_view.set_hexpand(true);
     web_view.set_vexpand(true);
-    web_view.load_html(content.html(), Some("about:blank"));
+    if let Some(directory) = bundle {
+        if let Some(context) = web_view.context() {
+            if let Some(security) = context.security_manager() {
+                security.register_uri_scheme_as_secure("fw");
+                security.register_uri_scheme_as_local("fw");
+            }
+            context.register_uri_scheme("fw", move |request| {
+                // fw://shell/<caminho> → <bundle>/<caminho>; barras e `..`
+                // são rejeitadas para não sair do diretório do bundle.
+                let raw = request.path().unwrap_or_default();
+                let relative = raw.trim_start_matches('/');
+                if relative.is_empty() || relative.split('/').any(|part| part == "..") {
+                    request.finish_error(&mut glib::Error::new(
+                        gio::IOErrorEnum::NotFound,
+                        "arquivo não encontrado no bundle fw://",
+                    ));
+                    return;
+                }
+                let path = directory.join(relative);
+                let file = gio::File::for_path(&path);
+                match file.read(gio::Cancellable::NONE) {
+                    Ok(stream) => request.finish(&stream, -1, Some("text/html")),
+                    Err(error) => request.finish_error(&mut glib::Error::new(
+                        gio::IOErrorEnum::NotFound,
+                        &format!("fw://{relative}: {error}"),
+                    )),
+                }
+            });
+        }
+        web_view.load_uri("fw://shell/index.html");
+        tracing::info!(uri = "fw://shell/index.html", "bundle local carregado");
+    } else {
+        web_view.load_html(content.html(), Some("about:blank"));
+    }
     window.set_child(Some(&web_view));
 
     let map_content = content.clone();
