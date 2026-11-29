@@ -17,7 +17,7 @@ Princípio: **fatias verticais**. SDK e desktop de exemplo crescem junto com o c
 - [x] M0-07 · Spike S4: transação de geometria (ack) em arrasto contínuo [C][S] · deps: M0-06 · aceite: sem desalinhamento em captura quadro a quadro; latência medida; ADR-003
 - [x] M0-08 · Spike S5: backend DRM/KMS + libseat + libinput no hardware real com watchdog e saída de emergência [C] · deps: M0-04 · aceite: sessão TTY sobe, desenha, sai por atalho, SSH e watchdog com restauração segura
 - [x] M0-09 · Spike S6: semântica CSD/SSD — GTK4/libadwaita, GTK3, Qt6, Chromium: geometry/insets, move/resize/show_window_menu, estados tiled/maximized, negociação de decoração [C] · deps: M0-04 · aceite: matriz preenchida em COMPAT.md; ADR-005 (decoração)
-- [~ @opencode 2026-11-29] M0-10 · Spike S7: comparar B (host separado) × A (WPE embutido): RSS, latência, estabilidade em 30 min [C] · deps: M0-07 · aceite: tabela no ADR-001 + decisão
+- [x] M0-10 · Spike S7: comparar B (host separado) × A (WPE embutido): RSS, latência, estabilidade em 30 min [C] · deps: M0-07 · aceite: tabela no ADR-001 + decisão
 - [ ] M0-11 · **Gate G0** — congelar arquitetura: ADR-001..005 finais, ARCHITECTURE atualizado, riscos reavaliados [C][S] · deps: M0-10, M0-08, M0-09, M0-02 · aceite: revisão registrada no JOURNAL
 
 ## M1 — Esqueleto vertical (compositor + shell + SDK mínimo + desktop mínimo)
