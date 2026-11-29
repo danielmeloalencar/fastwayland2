@@ -268,8 +268,16 @@ export function receiveEvent(message: WireEvent): void {
 if (typeof window !== "undefined") {
   const target = window as unknown as {
     fw?: { send?: (message: unknown) => void; receive?: (message: unknown) => void };
+    webkit?: { messageHandlers?: { fw?: { postMessage(value: string): void } } };
   };
   const fw = target.fw ?? (target.fw = {});
+  // A ponte de saída é parte do SDK: qualquer bundle fw:// deve conseguir
+  // publicar buracos e enviar comandos sem precisar repetir um script no HTML.
+  if (!fw.send && target.webkit?.messageHandlers?.fw) {
+    fw.send = (message: unknown) => {
+      target.webkit?.messageHandlers?.fw?.postMessage(JSON.stringify(message));
+    };
+  }
   fw.receive = (message: unknown) => {
     if (!message || typeof message !== "object" || !("type" in message)) return;
     if (message.type === "snapshot") applySnapshot(message as WireSnapshot);
