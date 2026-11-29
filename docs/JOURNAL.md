@@ -3,6 +3,10 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Sonda `target/m0-08-tty/20261129T034636Z-83645/` com `FW_DRM_LIBSEAT_BACKEND=logind`: **funcionalmente passou** — `exit_status=0`, restauração KMS sem `EACCES` de modeset, 1 `SET_MASTER/EACCES` inicial, 0 `DROP_MASTER`, 2 `MODE_SETCRTC` e 193 `MODE_ATOMIC` com retorno `0`, sem GDM. O runner marcou `FAIL` apenas porque exigiu a linha `Seat opened with backend 'logind'`, que o Smithay 0.7.0 não emite e a libseat C não loga no nível padrão.
+- O env forçado chegou ao compositor (`libseat_backend="logind"` no log dele) e `Seat::open` prosperou — com `LIBSEAT_BACKEND=logind` não há fallback, logo o seat foi aberto pelo logind. Ainda assim, para prova direta, o strace foi ampliado para `ioctl,connect,openat`: uma próxima execução poderá correlacionar `connect()` a `/run/dbus/system_bus_socket` (logind) ou `/run/seatd.sock` (seatd). A checagem do runner agora aceita log, connect ou ambiente forçado com abertura bem-sucedida; nenhuma nova execução em hardware foi feita pelo agente.
+
+### 2026-11-29 · @opencode · M0-08
 - Autorizada uma única sonda SSH com `FW_DRM_LIBSEAT_BACKEND=logind` para eliminar a ambiguidade do backend. `LIBSEAT_BACKEND` agora é passado explicitamente ao `setsid env ... "$BIN"`, `RUST_LOG` inclui `libseat=info`, e o runner falha a sonda se a linha `Seat opened with backend 'logind'` não aparecer. `FW_DRM_STRACE=1` continua. Nenhum hardware foi executado pelo agente; ensaio completo segue sem autorização.
 
 ### 2026-11-29 · @opencode · M0-08

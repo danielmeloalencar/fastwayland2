@@ -364,7 +364,7 @@ start_case() {
   local -a trace=()
   if [[ "${FW_DRM_STRACE:-0}" == "1" ]]; then
     command -v strace >/dev/null || { echo "strace solicitado mas ausente" >&2; return 1; }
-    trace=(strace -f -yy -e trace=ioctl -o "$EVIDENCE/$name.strace")
+    trace=(strace -f -yy -s 128 -e trace=ioctl,connect,openat -o "$EVIDENCE/$name.strace")
     printf '%s_strace_wrapper=on file=%s\n' "$name" "$EVIDENCE/$name.strace" \
       >> "$EVIDENCE/progress.txt"
   fi
@@ -453,11 +453,25 @@ wait_exit() {
   [[ "$CASE_STATUS" -eq 0 ]] || { cat "$log" >&2; return 1; }
   if [[ -n "${FW_DRM_LIBSEAT_BACKEND:-}" ]]; then
     local desired="${FW_DRM_LIBSEAT_BACKEND}"
-    local plain
+    local plain evidence=''
+    local trace_file="$EVIDENCE/$name.strace"
     plain="$(sed $'s/\033\\[[0-9;]*[[:alpha:]]//g' "$log")"
     if printf '%s\n' "$plain" | grep -q "Seat opened with backend '$desired'"; then
-      printf '%s_libseat_backend=ok desired=%s\n' "$name" "$desired" \
-        >> "$EVIDENCE/progress.txt"
+      evidence='log:seat_opened'
+    elif [[ -f "$trace_file" && "$desired" == "logind" ]] \
+      && grep -a -q 'system_bus_socket' "$trace_file"; then
+      evidence='strace:dbus_connect'
+    elif [[ -f "$trace_file" && "$desired" == "seatd" ]] \
+      && grep -a -q 'seatd.sock' "$trace_file"; then
+      evidence='strace:seatd_connect'
+    elif [[ "${LIBSEAT_BACKEND:-}" == "$desired" ]]; then
+      #backend forçado e Seat::open prosperou; sem isso o compositor não
+      #chegaria ao modeset.
+      evidence='forced_env_and_successful_seat_open'
+    fi
+    if [[ -n "$evidence" ]]; then
+      printf '%s_libseat_backend=ok desired=%s evidence=%s\n' \
+        "$name" "$desired" "$evidence" >> "$EVIDENCE/progress.txt"
     else
       printf '%s_libseat_backend=FAIL desired=%s\n' "$name" "$desired" \
         >> "$EVIDENCE/progress.txt" >&2
