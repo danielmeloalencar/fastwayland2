@@ -121,11 +121,15 @@ pub fn init_control(
                             spike::ControlCommand::Button { code, state } if spike::enabled() => {
                                 data.state.spike_button(code, state);
                             }
+                            spike::ControlCommand::Key { code, state } if spike::enabled() => {
+                                data.state.spike_key(code, state);
+                            }
                             spike::ControlCommand::State(state) if spike::enabled() => {
                                 data.state.spike_apply_state(state);
                             }
                             spike::ControlCommand::Pointer { .. }
                             | spike::ControlCommand::Button { .. }
+                            | spike::ControlCommand::Key { .. }
                             | spike::ControlCommand::State(_) => {
                                 tracing::warn!(
                                     "comando de spike recusado: FW_CSD_SPIKE não está ligado"

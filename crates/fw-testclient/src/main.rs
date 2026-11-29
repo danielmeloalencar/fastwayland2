@@ -1,20 +1,26 @@
 use std::{
     error::Error,
     fs::File,
-    io::{BufWriter, ErrorKind, Write},
-    os::fd::AsFd,
+    io::{BufWriter, ErrorKind, Read, Write},
+    os::fd::{AsFd, AsRawFd},
 };
 
 use wayland_client::{
     backend::WaylandError,
     delegate_noop,
     protocol::{
-        wl_buffer, wl_callback, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm,
-        wl_shm_pool, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat,
+        wl_shm, wl_shm_pool, wl_surface,
     },
     Connection, Dispatch, DispatchError, QueueHandle,
 };
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::{
+    wp::cursor_shape::v1::client::{
+        wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+        wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    },
+    xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
+};
 
 #[derive(Clone, Copy)]
 struct SurfaceSpec {
@@ -26,6 +32,8 @@ struct SurfaceSpec {
     fullscreen: bool,
     /// Modo de instrumentação CSD: responde a cliques com pedidos do protocolo.
     csd: bool,
+    /// Modo de instrumentação de seat: teclado e cursor-shape.
+    input: bool,
 }
 
 struct State {
@@ -40,11 +48,14 @@ struct State {
     pointer: Option<wl_pointer::WlPointer>,
     spec: SurfaceSpec,
     csd_step: u32,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    cursor_manager: Option<WpCursorShapeManagerV1>,
+    cursor_device: Option<WpCursorShapeDeviceV1>,
 }
 
 fn usage() {
     println!(
-        "fw-testclient (spikes M0-05/M0-06 e instrumentação CSD M1-07)\n\nUso:\n  fw-testclient --solid\n  fw-testclient --scene <a|b|c>\n  fw-testclient --csd\n\n`--csd` abre uma janela com window geometry deslocada (sombras) e, a cada\nclique, pede move/resize/menu/maximize/unmaximize/fullscreen/unfullscreen/\nminimize, em ciclo, usando o serial real do botão."
+        "fw-testclient (spikes M0-05/M0-06 e instrumentação CSD M1-07)\n\nUso:\n  fw-testclient --solid\n  fw-testclient --scene <a|b|c>\n  fw-testclient --csd\n  fw-testclient --input\n\n`--csd` abre uma janela com window geometry deslocada (sombras) e, a cada\nclique, pede move/resize/menu/maximize/unmaximize/fullscreen/unfullscreen/\nminimize, em ciclo, usando o serial real do botão. `--input` informa o\nkeymap recebido, teclas e pedidos wp_cursor_shape."
     );
 }
 
@@ -65,9 +76,17 @@ fn options() -> Result<Option<SurfaceSpec>, String> {
         title: "fast-wayland solid client",
         fullscreen: true,
         csd: false,
+        input: false,
     };
     match args.as_slice() {
         [mode] if mode == "--solid" => Ok(Some(solid)),
+        [mode] if mode == "--input" => Ok(Some(SurfaceSpec {
+            app_id: "dev.fast_wayland.TestInput",
+            title: "fast-wayland input client",
+            fullscreen: false,
+            input: true,
+            ..solid
+        })),
         [mode] if mode == "--csd" => Ok(Some(SurfaceSpec {
             width: 360,
             height: 260,
@@ -76,6 +95,7 @@ fn options() -> Result<Option<SurfaceSpec>, String> {
             title: "fast-wayland csd client",
             fullscreen: false,
             csd: true,
+            input: false,
         })),
         [mode, name] if mode == "--scene" => {
             let (color, app_id, title) = match name.as_str() {
@@ -104,6 +124,7 @@ fn options() -> Result<Option<SurfaceSpec>, String> {
                 title,
                 fullscreen: false,
                 csd: false,
+                input: false,
             }))
         }
         _ => {
@@ -133,6 +154,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         pointer: None,
         spec,
         csd_step: 0,
+        keyboard: None,
+        cursor_manager: None,
+        cursor_device: None,
     };
     println!("cliente {} iniciado", spec.app_id);
     while state.running {
@@ -198,7 +222,23 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "wl_seat" => {
                     let seat = registry.bind::<wl_seat::WlSeat, _, _>(name, 1, qh, ());
                     state.pointer = Some(seat.get_pointer(qh, ()));
+                    if state.spec.input {
+                        state.keyboard = Some(seat.get_keyboard(qh, ()));
+                        if let (Some(pointer), Some(manager)) =
+                            (&state.pointer, &state.cursor_manager)
+                        {
+                            state.cursor_device = Some(manager.get_pointer(pointer, qh, ()));
+                        }
+                    }
                     state.seat = Some(seat);
+                }
+                "wp_cursor_shape_manager_v1" if state.spec.input => {
+                    let manager = registry.bind::<WpCursorShapeManagerV1, _, _>(name, 1, qh, ());
+                    if let Some(pointer) = &state.pointer {
+                        state.cursor_device = Some(manager.get_pointer(pointer, qh, ()));
+                    }
+                    state.cursor_manager = Some(manager);
+                    println!("input: cursor_shape_manager disponível");
                 }
                 _ => {}
             }
@@ -338,6 +378,69 @@ delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wl_buffer::WlBuffer);
 delegate_noop!(State: ignore wl_seat::WlSeat);
+delegate_noop!(State: ignore WpCursorShapeManagerV1);
+delegate_noop!(State: ignore WpCursorShapeDeviceV1);
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if !state.spec.input {
+            return;
+        }
+        match event {
+            wl_keyboard::Event::Keymap {
+                format: wayland_client::WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
+                fd,
+                size,
+            } => {
+                // `/proc/self/fd` evita assumir a propriedade de um fd emprestado.
+                let path = format!("/proc/self/fd/{}", fd.as_raw_fd());
+                let mut keymap = vec![0_u8; size as usize];
+                if let Ok(mut file) = File::open(&path) {
+                    if file.read_exact(&mut keymap).is_ok() {
+                        let text = String::from_utf8_lossy(&keymap);
+                        let heads: Vec<&str> = text
+                            .lines()
+                            .filter(|line| {
+                                line.contains("xkb_symbols") || line.contains("name[Group1]")
+                            })
+                            .take(4)
+                            .collect();
+                        println!("input: keymap-head={}", heads.join(" | "));
+                        let layout = if text.contains("Portuguese (Brazil)") {
+                            "abnt2"
+                        } else if text.contains("English (US)") {
+                            "us"
+                        } else {
+                            "unknown"
+                        };
+                        println!("input: keymap={layout}");
+                    }
+                }
+            }
+            wl_keyboard::Event::Enter { serial, .. } => {
+                if let Some(device) = &state.cursor_device {
+                    device.set_shape(serial, Shape::Pointer);
+                    println!("input: cursor_shape definido serial={serial}");
+                }
+            }
+            wl_keyboard::Event::Key {
+                key,
+                state: key_state,
+                ..
+            } => {
+                println!("input: key {key} {key_state:?}");
+            }
+            _ => {}
+        }
+    }
+}
 
 impl Dispatch<wl_pointer::WlPointer, ()> for State {
     fn event(
@@ -348,6 +451,15 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if state.spec.input {
+            if let wl_pointer::Event::Enter { serial, .. } = event {
+                if let Some(device) = &state.cursor_device {
+                    device.set_shape(serial, Shape::Pointer);
+                    println!("input: cursor_shape definido no enter serial={serial}");
+                }
+                return;
+            }
+        }
         if !state.spec.csd {
             return;
         }

@@ -3,7 +3,7 @@ use std::{collections::HashMap, error::Error, ffi::OsString, sync::Arc};
 use fw_ipc::GeometryRect;
 use smithay::{
     desktop::{PopupManager, Space, Window, WindowSurfaceType},
-    input::{Seat, SeatState},
+    input::{keyboard::XkbConfig, Seat, SeatState},
     reexports::{
         calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
         wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeDefaultMode,
@@ -16,6 +16,7 @@ use smithay::{
     utils::{Logical, Point},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
+        cursor_shape::CursorShapeManagerState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
         shell::{
@@ -68,6 +69,11 @@ pub struct Compositor {
     pub shm_state: ShmState,
     pub _output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Compositor>,
+    /// Global wp_cursor_shape_manager_v1; clientes informam o formato do cursor.
+    #[allow(dead_code)]
+    pub cursor_shape_state: CursorShapeManagerState,
+    /// Último formato pedido por um cliente (observação/política do shell).
+    pub cursor_shape: Option<String>,
     pub data_device_state: DataDeviceState,
     pub popups: PopupManager,
     pub seat: Seat<Self>,
@@ -92,12 +98,20 @@ impl Compositor {
         let mut seat_state = SeatState::new();
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
         let mut seat = seat_state.new_wl_seat(&display_handle, &config.seat_name);
+        let keymap = XkbConfig {
+            rules: "evdev",
+            model: "pc105",
+            layout: config.keymap.layout(),
+            variant: config.keymap.variant(),
+            options: None,
+        };
         seat.add_keyboard(
-            Default::default(),
+            keymap,
             config.keyboard_repeat.delay.into(),
             config.keyboard_repeat.rate.into(),
         )?;
         seat.add_pointer();
+        let cursor_shape_state = CursorShapeManagerState::new::<Self>(&display_handle);
 
         let (socket_name, shell_socket_name) = Self::init_wayland_listener(display, event_loop)?;
         let loop_signal = event_loop.get_signal();
@@ -124,6 +138,8 @@ impl Compositor {
             shm_state,
             _output_manager_state: output_manager_state,
             seat_state,
+            cursor_shape_state,
+            cursor_shape: None,
             data_device_state,
             popups: PopupManager::default(),
             seat,

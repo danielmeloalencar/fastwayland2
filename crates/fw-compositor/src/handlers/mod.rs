@@ -2,9 +2,9 @@ mod compositor;
 mod xdg_shell;
 
 use smithay::{
-    delegate_data_device, delegate_kde_decoration, delegate_output, delegate_seat,
-    delegate_xdg_decoration,
-    input::{Seat, SeatHandler, SeatState},
+    delegate_cursor_shape, delegate_data_device, delegate_kde_decoration, delegate_output,
+    delegate_seat, delegate_xdg_decoration,
+    input::{pointer::CursorImageStatus, Seat, SeatHandler, SeatState},
     reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
     wayland::{
         output::OutputHandler,
@@ -15,6 +15,7 @@ use smithay::{
             },
             SelectionHandler,
         },
+        tablet_manager::TabletSeatHandler,
     },
 };
 
@@ -29,11 +30,14 @@ impl SeatHandler for Compositor {
         &mut self.seat_state
     }
 
-    fn cursor_image(
-        &mut self,
-        _seat: &Seat<Self>,
-        _image: smithay::input::pointer::CursorImageStatus,
-    ) {
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        let shape = match image {
+            CursorImageStatus::Named(icon) => Some(format!("{icon:?}")),
+            CursorImageStatus::Surface(surface) => Some(format!("surface:{}", surface.id())),
+            CursorImageStatus::Hidden => None,
+        };
+        tracing::info!(?shape, "forma do cursor do cliente");
+        self.cursor_shape = shape;
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
@@ -44,6 +48,10 @@ impl SeatHandler for Compositor {
 }
 
 delegate_seat!(Compositor);
+// O delegate de cursor-shape cobre também dispositivos de tablet; o fast-wayland
+// não anuncia tablet-v2 neste marco, mas o trait é exigido pelo Smithay.
+impl TabletSeatHandler for Compositor {}
+delegate_cursor_shape!(Compositor);
 
 // Globals de decoração são invisíveis fora do spike (filtro em state.rs), mas
 // os delegates precisam existir para que Smithay implemente os protocols.

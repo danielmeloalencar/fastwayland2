@@ -24,6 +24,31 @@ pub enum DecorationPolicy {
     Client,
 }
 
+/// Layouts de teclado aceitos na configuração da sessão.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Keymap {
+    #[default]
+    Us,
+    Abnt2,
+}
+
+impl Keymap {
+    pub fn layout(self) -> &'static str {
+        match self {
+            Self::Us => "us",
+            Self::Abnt2 => "br",
+        }
+    }
+
+    pub fn variant(self) -> &'static str {
+        match self {
+            Self::Us => "",
+            Self::Abnt2 => "abnt2",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 pub struct KeyboardRepeat {
     pub delay: u16,
@@ -44,6 +69,7 @@ impl Default for KeyboardRepeat {
 pub struct Config {
     pub backend: BackendChoice,
     pub seat_name: String,
+    pub keymap: Keymap,
     pub keyboard_repeat: KeyboardRepeat,
     pub decorations: DecorationPolicy,
     pub control_socket: Option<PathBuf>,
@@ -54,6 +80,7 @@ impl Default for Config {
         Self {
             backend: BackendChoice::Winit,
             seat_name: "fast-wayland".into(),
+            keymap: Keymap::default(),
             keyboard_repeat: KeyboardRepeat::default(),
             decorations: DecorationPolicy::Auto,
             control_socket: None,
@@ -166,6 +193,20 @@ mod tests {
         let server = Config::from_json(r#"{"decorations":"server"}"#)
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(server.decorations, DecorationPolicy::Server);
+    }
+
+    #[test]
+    fn parses_keymaps() {
+        assert_eq!(Config::default().keymap, Keymap::Us);
+        let us = Config::from_json(r#"{"keymap":"us"}"#).unwrap_or_else(|error| panic!("{error}"));
+        let abnt2 =
+            Config::from_json(r#"{"keymap":"abnt2"}"#).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((us.keymap.layout(), us.keymap.variant()), ("us", ""));
+        assert_eq!(
+            (abnt2.keymap.layout(), abnt2.keymap.variant()),
+            ("br", "abnt2")
+        );
+        assert!(Config::from_json(r#"{"keymap":"azerty"}"#).is_err());
     }
 
     #[test]

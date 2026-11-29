@@ -45,7 +45,7 @@ struct Options {
 
 fn usage() {
     println!(
-        "fw-compositor — base do compositor fast-wayland (M1)\n\nUso:\n  fw-compositor [--backend winit|drm] [--config <arquivo.json>] [--control-socket <caminho>] [--command <programa> [argumentos...]]\n\nBackends: winit (padrão, aninhado/dev/CI) e drm (sessão real: TTY ativa, libseat/logind, GBM/KMS e libinput). A configuração vem de --config, $FW_CONFIG, $XDG_CONFIG_HOME/fast-wayland/config.json ou dos defaults; a CLI tem precedência. Opções: backend, seat_name, keyboard_repeat {{ delay, rate }}, control_socket. O socket Unix aceita `stop` para encerramento remoto. Super+Shift+E encerra localmente sem repassar o atalho ao cliente."
+        "fw-compositor — base do compositor fast-wayland (M1)\n\nUso:\n  fw-compositor [--backend winit|drm] [--config <arquivo.json>] [--control-socket <caminho>] [--command <programa> [argumentos...]]\n\nBackends: winit (padrão, aninhado/dev/CI) e drm (sessão real: TTY ativa, libseat/logind, GBM/KMS e libinput). A configuração vem de --config, $FW_CONFIG, $XDG_CONFIG_HOME/fast-wayland/config.json ou dos defaults; a CLI tem precedência. Opções: backend, seat_name, keymap (us|abnt2), keyboard_repeat {{ delay, rate }}, control_socket. O socket Unix aceita `stop` para encerramento remoto. Super+Shift+E encerra localmente sem repassar o atalho ao cliente."
     );
 }
 

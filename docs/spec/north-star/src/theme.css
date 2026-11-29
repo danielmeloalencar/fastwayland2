@@ -6,7 +6,10 @@
   --mica:rgba(32,32,32,.72); --mica-taskbar:rgba(28,28,28,.78); --mica-flyout:rgba(36,36,36,.84); }
 html,body { margin:0; font-family:var(--font); color:var(--fg); background:transparent; }
 button { font:inherit; color:inherit; background:none; border:0; border-radius:6px; cursor:default; }
-button:hover:not(:disabled) { background:var(--hover); }
+/* Cursor do shell é CSS: o WebKit do host honra `cursor` sobre o plano transparente. */
+button:hover:not(:disabled), a, [role="button"], [data-clickable] { cursor:pointer; }
+button:disabled { cursor:not-allowed; }
+.fw-frame, .titlebar { cursor:default; }
 .wallpaper { position:absolute; inset:0; background-size:cover; background-position:center; }
 
 /* janelas (SSD) */

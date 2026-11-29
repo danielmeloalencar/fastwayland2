@@ -5,7 +5,7 @@
 //! recusados, para que o compositor de produção continue idêntico ao M0-08.
 
 use smithay::{
-    backend::input::ButtonState,
+    backend::input::{ButtonState, KeyState},
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
     reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
     wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
@@ -49,6 +49,7 @@ pub enum ControlCommand {
     Stop,
     Pointer { x: i32, y: i32 },
     Button { code: u32, state: ButtonState },
+    Key { code: u32, state: KeyState },
     State(SpikeState),
     Unknown(String),
 }
@@ -75,6 +76,21 @@ pub fn parse_control(raw: &str) -> ControlCommand {
             },
             _ => ControlCommand::Unknown(raw.to_owned()),
         },
+        "key" => match (parts.next(), parts.next(), parts.next()) {
+            (Some(code), Some(state), None) => match (code.parse(), state) {
+                (Ok(code), "press") => Some(ControlCommand::Key {
+                    code,
+                    state: KeyState::Pressed,
+                }),
+                (Ok(code), "release") => Some(ControlCommand::Key {
+                    code,
+                    state: KeyState::Released,
+                }),
+                _ => None,
+            },
+            _ => None,
+        }
+        .unwrap_or_else(|| ControlCommand::Unknown(raw.to_owned())),
         "button" => {
             let rest: Vec<&str> = parts.collect();
             let (code, state) = match rest.as_slice() {
@@ -204,6 +220,11 @@ impl Compositor {
         self.pointer_button(code, state, 0);
         tracing::info!(code, ?state, "spike: botão do ponteiro injetado");
     }
+
+    pub fn spike_key(&mut self, code: u32, state: KeyState) {
+        self.keyboard_input(code.into(), state, 0);
+        tracing::info!(code, ?state, "spike: tecla injetada");
+    }
 }
 
 #[cfg(test)]
@@ -259,6 +280,13 @@ mod tests {
             ControlCommand::Button {
                 code: 0x110,
                 state: ButtonState::Released
+            }
+        );
+        assert_eq!(
+            parse_control("key 30 press"),
+            ControlCommand::Key {
+                code: 30,
+                state: KeyState::Pressed
             }
         );
         assert_eq!(

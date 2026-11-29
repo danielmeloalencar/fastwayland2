@@ -1,7 +1,7 @@
 use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device, Event, InputBackend,
-        InputEvent, KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+        InputEvent, KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
         PointerMotionEvent,
     },
     input::{
@@ -31,26 +31,7 @@ impl Compositor {
                 tracing::info!(device = device.name(), "dispositivo libinput removido");
             }
             InputEvent::Keyboard { event, .. } => {
-                let Some(keyboard) = self.seat.get_keyboard() else {
-                    return;
-                };
-                let pressed = event.state() == KeyState::Pressed;
-                keyboard.input::<(), _>(
-                    self,
-                    event.key_code(),
-                    event.state(),
-                    SERIAL_COUNTER.next_serial(),
-                    event.time_msec(),
-                    |state, modifiers, keysym| {
-                        if pressed && is_emergency_shortcut(modifiers, keysym.modified_sym()) {
-                            tracing::info!("atalho de emergência Super+Shift+E recebido");
-                            state.loop_signal.stop();
-                            FilterResult::Intercept(())
-                        } else {
-                            FilterResult::Forward
-                        }
-                    },
-                );
+                self.keyboard_input(event.key_code(), event.state(), event.time_msec());
             }
             InputEvent::PointerMotion { event, .. } => {
                 let Some(pointer) = self.seat.get_pointer() else {
@@ -120,6 +101,36 @@ impl Compositor {
             }
             _ => {}
         }
+    }
+
+    /// Encaminha uma tecla ao cliente focado. O atalho de emergência é
+    /// interceptado antes do cliente e usado também pelo socket de controle
+    /// dos ensaios (M1-08).
+    pub fn keyboard_input(&mut self, code: Keycode, state: KeyState, time: u32) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return;
+        };
+        let pressed = state == KeyState::Pressed;
+        keyboard.input::<(), _>(
+            self,
+            code,
+            state,
+            SERIAL_COUNTER.next_serial(),
+            time,
+            |compositor, modifiers, keysym| {
+                let keysym = keysym.modified_sym();
+                if pressed && is_emergency_shortcut(modifiers, keysym) {
+                    tracing::info!("atalho de emergência Super+Shift+E recebido");
+                    compositor.loop_signal.stop();
+                    FilterResult::Intercept(())
+                } else {
+                    if pressed {
+                        tracing::info!(?keysym, ?code, "tecla repassada ao cliente");
+                    }
+                    FilterResult::Forward
+                }
+            },
+        );
     }
 
     pub fn pointer_motion(&mut self, location: Point<f64, Logical>, time: u32) {
