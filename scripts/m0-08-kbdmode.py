@@ -26,12 +26,15 @@ LIBC.ioctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_void_p]
 
 def call(fd, request, value=None):
     if value is None:
+        # KDGKBMODE escreve o modo no endereço passado.
         result = ctypes.c_int()
-        pointer = ctypes.byref(result)
+        argument = ctypes.byref(result)
     else:
-        result = ctypes.c_ulong(value)
-        pointer = ctypes.byref(result)
-    if LIBC.ioctl(fd, request, pointer) < 0:
+        # KDSKBMODE recebe o modo POR VALOR no registro arg; passar &value
+        # faz o kernel ver um endereço como modo e retornar EINVAL.
+        result = ctypes.c_int(value)
+        argument = ctypes.c_void_p(value)
+    if LIBC.ioctl(fd, request, argument) < 0:
         errno = ctypes.get_errno()
         raise OSError(errno, f"ioctl 0x{request:04x} falhou")
     return result.value

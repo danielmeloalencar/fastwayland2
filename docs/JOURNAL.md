@@ -3,6 +3,9 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Tentativa de aplicar K_OFF falhou com `EINVAL (22)` em `KDSKBMODE`. O sudo e a leitura (`kbd_mode_before=3`) funcionaram; o erro era do helper ctypes, que passava o modo por ponteiro em vez de por valor. Corrigido o `ioctl` para passar `c_void_p(value)` no registro `arg`. Nenhum DRM/VT foi aberto nesta tentativa (launcher abortou antes do runner) e nenhuma nova execução foi feita pelo agente.
+
+### 2026-11-29 · @opencode · M0-08
 - Causa raiz finalmente identificada com o monitor root em `target/m0-08-tty/20261129T050900Z-28913/` + `target/m0-08-monitor/20261129T050750Z-27033/`: as três sessões terminaram com `exit_status=0`, restauração KMS OK e backend logind provado, mas no instante do atalho da 1ª sessão o journal registrou `Secure Attention Key sequence pressed on seat seat0` (`05:09:20.540060Z`) 134 µs antes do log do compositor (`05:09:20.540194Z`). O GDM nasceu ali (`c2`/`6`) e `session_stability=FAIL`. Não era perda de master: o console do kernel também recebia Ctrl+Alt+Shift+Esc e o logind interpretava como SAK.
 - Correção preparada, sem hardware: `scripts/m0-08-kbdmode.py` lê/altera KDSKBMODE via ctypes/ioctl; o launcher aplica `K_OFF` no VT antes dos modos com atalho físico (`full`/`local-shortcut`) e restaura o modo original no `finalize`. Assim o kernel/logind não vê a combinação e o GDM não é disparado. Pré-voo do monitor root já validado pelo usuário (`monitor_validation=ok`). Nenhuma nova execução foi autorizada ainda.
 
