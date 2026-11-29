@@ -32,6 +32,11 @@ case "$ACTION" in
 
     journal_cmd=(journalctl -f -u systemd-logind -u gdm --output=short-precise)
     sudo_ok=0
+    if ! sudo -n true 2>/dev/null; then
+      # Este script é executado interativamente via SSH; pedir a senha agora
+      # evita que o sampler em background falhe silenciosamente depois.
+      sudo -v 2>/dev/null || true
+    fi
     if sudo -n true 2>/dev/null; then
       sudo_ok=1
       journal_cmd=(sudo -n "${journal_cmd[@]}")

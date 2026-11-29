@@ -3,6 +3,11 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Ensaio completo real `target/m0-08-tty/20261129T043916Z-165160/`: as três sessões chegaram ao comportamento esperado — atalho, SSH e watchdog com `exit_status=0` nas duas primeiras, watchdog disparado após 10s, parada pelo socket e restauração KMS sem erro (`MODE_SETCRTC`/`MODE_ATOMIC` com retorno 0, 1 `SET_MASTER/EACCES` inicial esperado por sessão, 0 `DROP_MASTER`, backend logind provado por `connect()` ao D-Bus). O usuário viu a tela verde e o retorno automático ao desktop.
+- Falha de evidência apenas na terceira sessão: o watchdog roda em `setsid` sem terminal de controle e `chvt` dele falhou com `EACCES` em `/dev/tty0`; o cleanup do runner restaurou VT2 (`vt_restore=ok origin=cleanup`) e o desktop ficou normal. O runner não escreveu `result.txt` porque exigia `watchdog_restore_vt=ok`. Corrigido: watchdog agora delega o `chvt` ao runner (que tem a TTY) e o aceite exige `watchdog_restore_vt=delegated_to_runner` + `vt_restore=ok origin=final`. O monitor do host também passou a pedir `sudo -v` no início para o sampler root não falhar em background.
+- Diagnósticos capturaram sessões GDM/greeter durante a janela, mas `session_stability` não chegou a ser avaliado porque o runner saiu antes; não se afirma que não houve greeter novo. Nenhuma nova execução foi feita pelo agente.
+
+### 2026-11-29 · @opencode · M0-08
 - Criados dois scripts separados para reduzir erro operacional: `scripts/m0-08-host-monitor.sh start|stop` (host via SSH: journal do logind/gdm + sampler de VT/clients/sessões) e `scripts/m0-08-full-tty.sh` (TTY física: pré-voo, confirmação `SIM`, backend logind forçado e chamada do modo completo). Nenhum foi executado em hardware pelo agente.
 
 ### 2026-11-29 · @opencode · M0-08

@@ -349,18 +349,15 @@ start_watchdog() {
     else
       echo "watchdog_process_already_exited=1" >> "$log"
     fi
-    # Nunca disputar o VT com um compositor ainda vivo: chvt só depois do
-    # processo sair, para não competir com a restauração KMS dele.
+    # O watchdog roda em setsid, sem terminal de controle: chvt falha com
+    # EACCES em /dev/tty0. A restauração do VT é feita pelo runner (que tem a
+    # TTY), inclusive no cleanup do timeout do launcher. Aqui apenas encerrar
+    # o compositor e deixar o runner fazer chvt.
     if kill -0 "$pid" 2>/dev/null; then
       echo "watchdog_restore_vt=FAIL: compositor ainda vivo" >> "$log"
       exit 1
     fi
-    if chvt "$restore_vt"; then
-      echo "watchdog_restore_vt=ok" >> "$log"
-    else
-      echo "watchdog_restore_vt=FAIL" >> "$log"
-      exit 1
-    fi
+    echo "watchdog_restore_vt=delegated_to_runner vt=$restore_vt" >> "$log"
   ' _ "$pid" "$control" "$WATCHDOG_SECONDS" "$log" "$RESTORE_VT" "$WATCHDOG_ARM_MARKER" &
   WATCHDOG_PID=$!
   echo "watchdog_pid=$WATCHDOG_PID timeout=$WATCHDOG_SECONDS arm=apos_frame_do_cliente" >> "$log"
@@ -664,12 +661,16 @@ if ! grep -q 'encerramento remoto solicitado pelo socket de controle' "$EVIDENCE
   echo "o watchdog disparou, mas o compositor não confirmou a parada pelo socket" >&2
   exit 1
 fi
-if ! grep -q 'watchdog_restore_vt=ok' "$EVIDENCE/watchdog.log"; then
-  echo "o watchdog não confirmou a restauração do VT $RESTORE_VT" >&2
+if ! grep -q 'watchdog_restore_vt=delegated_to_runner' "$EVIDENCE/watchdog.log"; then
+  echo "o watchdog não confirmou delegação da restauração do VT $RESTORE_VT" >&2
   exit 1
 fi
 
 restore_vt final
+if ! grep -q "vt_restore=ok origin=final vt=$RESTORE_VT" "$EVIDENCE/vt-restore.txt"; then
+  echo "o runner não restaurou o VT $RESTORE_VT após o watchdog" >&2
+  exit 1
+fi
 observe_session_stability || exit 1
 {
   echo "drm_tty=ok"
