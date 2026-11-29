@@ -4,7 +4,7 @@ Contrato entre o SDK e os desktops. O exemplo `docs/spec/north-star/` usa **toda
 
 ## 1. Montagem e política
 ```ts
-Shell.mount(app: ReactNode, options?: DesktopOptions): void   // monta 1 página por output
+Shell.mount(app: ReactNode, options?: DesktopOptions): void   // monta 1 página por output; cria `#fw-root` no documento e renderiza com ReactDOM
 defineDesktop(o: DesktopOptions): DesktopOptions
 interface DesktopOptions {
   id: string; name: string;

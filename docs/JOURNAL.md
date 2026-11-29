@@ -2,6 +2,14 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-10
+- `examples/win11` nasceu como cópia integral do north-star (16 arquivos) e virou pacote do workspace com typecheck/test/build Vite. O build gera `bundle/index.html` único para `fw://` com CSP restritiva; papel de parede é gradiente CSS (sem assets Microsoft) e o identificador do desktop é próprio.
+- Três falhas reais encontradas no ensaio e corrigidas: `$'` do JS minificado corrompia o bundle via `String.replace` (agora função de substituição); o Vite 8 emite o script no `<head>` e ele rodava antes de `document.body` existir (movido para o fim do `<body>`); e **`Shell.mount` era um stub no SDK** que nunca renderizava a árvore — implementado com `react-dom/client` em `#fw-root`. Seguindo AGENTS.md, corrigimos o SDK em vez de contornar no exemplo.
+- Evidência `target/m1-10/win11final/result.txt`: `apps=gnome-text-editor,kate,evince`, `shell_page=ok`; o host registrou `fast-wayland win11-style ready windows=1/2/3`, provando que a taskbar React recebeu o snapshot. `scripts/check.sh` verde. **Nota do usuário:** após M1-10, voltar a M1-09 com presença humana para o teste de TTY (registrado acima).
+
+### 2026-11-29 · @daniel · diretriz de sessão
+- Após fechar M1-10, voltar imediatamente para **M1-09** (backend DRM/KMS produtivo). O usuário estará presente para fazer o teste visual/hardware quando for necessário (TTY com SSH/atalho de emergência/watchdog). Não pular M1-09 para M1-11.
+
 ### 2026-11-29 · @opencode · done M1-08
 - Seat recebeu `keymap: us|abnt2` na configuração (US → `us`; ABNT2 → `br`/`abnt2`), com `keyboard_repeat` validado repassado ao `add_keyboard`. O compositor anuncia `wp_cursor_shape_manager_v1` e registra o ícone pedido pelo cliente via `SeatHandler::cursor_image`.
 - Instrução de ensaio: `fw-testclient --input` imprime o keymap e pede cursor shape; o socket de controle aceita `key <code> <press|release>` com `FW_CSD_SPIKE=1`. Evidência `target/m1-08/seat8/result.txt`: `keymap_us=ok`, `keymap_abnt2=ok`, `cursor_shape=ok`, `key_delivery=ok`. Cursor do shell agora é CSS no north-star (`button:hover`, `[role=button]` ⇒ `pointer`).
