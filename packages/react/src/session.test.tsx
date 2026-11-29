@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { applySnapshot, Layer, Lock, resetMockState, useSession } from "./index";
+import { applySnapshot, Desktop, Layer, Lock, resetMockState, useSession } from "./index";
 
 function SessionLabel() {
   const { locked, user } = useSession();
@@ -39,5 +39,25 @@ describe("Layer", () => {
     expect(html).toContain('data-layer="bottom"');
     expect(html).toContain("position:absolute");
     expect(html).toMatch(/bottom:0(px)?/);
+  });
+});
+
+describe("Desktop", () => {
+  it("recorta o fundo onde há janela para o cliente aparecer", () => {
+    applySnapshot({
+      type: "snapshot",
+      windows: [{
+        id: "w1",
+        appId: "app",
+        geometry: { x: 100, y: 100, width: 200, height: 150 },
+      }],
+    });
+    const html = renderToStaticMarkup(
+      createElement(Desktop, null, createElement("div", null, "fundo")),
+    );
+    expect(html).toContain("clip-path");
+    expect(html).toContain("path(evenodd");
+    expect(html).toContain("M0 100H100V250H0Z");
+    expect(html).toContain("M300 100H1280V250H300Z");
   });
 });

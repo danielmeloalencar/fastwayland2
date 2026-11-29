@@ -419,7 +419,7 @@ export const Shell = {
     if (!host) {
       host = document.createElement("div");
       host.id = "fw-root";
-      host.style.cssText = "position:fixed;inset:0;overflow:hidden;";
+      host.style.cssText = "position:fixed;inset:0;overflow:hidden;user-select:none;";
       document.body.appendChild(host);
     }
     let root = mounted.get(host);
@@ -444,12 +444,22 @@ export const Outputs: (props: { children?: ReactNode }) => ReactNode = ({ childr
   );
 };
 
-export const Desktop: React.ComponentType<DesktopProps> = ({ children, onDropFiles: _onDropFiles, ...props }) =>
-  createElement("div", {
+export const Desktop: React.ComponentType<DesktopProps> = ({ children, onDropFiles: _onDropFiles, ...props }) => {
+  const windows = useWindows();
+  const output = useOutput();
+  // O shell é uma única surface transparente sobre os clientes. O fundo não
+  // pode pintar onde há janela, senão o papel de parede esconde o cliente:
+  // recortamos as geometrias das janelas com o mesmo evenodd usado nas molduras.
+  const area = { x: output.x, y: output.y, width: output.width, height: output.height };
+  const clip = windows.length
+    ? regionsToClipPath(visibleRegions(area, windows.map((window) => window.geometry)))
+    : undefined;
+  return createElement("div", {
     ...props,
     className: cx("fw-desktop", props.className),
-    style: { ...FULL_OUTPUT, ...props.style },
+    style: { ...FULL_OUTPUT, ...props.style, clipPath: clip },
   }, children);
+};
 
 export const WindowLayer: (props: {
   layout?: Layout;
