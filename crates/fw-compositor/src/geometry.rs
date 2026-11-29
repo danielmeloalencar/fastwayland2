@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, error::Error, path::PathBuf, sync::Arc, time::I
 
 use fw_ipc::{
     messages::{
-        Capabilities, Command, Constraints, DecorationMode as WireDecoration, Insets,
+        Capabilities, Command, Constraints, DecorationMode as WireDecoration, Event, Insets,
         OutputSnapshot, SessionSnapshot, ShellMessage, Snapshot, Tiled, WindowKind, WindowSnapshot,
         IPC_VERSION,
     },
@@ -14,7 +14,10 @@ use smithay::{
         calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction},
         wayland_server::{protocol::wl_surface::WlSurface, Resource},
     },
-    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
+    wayland::{
+        compositor::with_states,
+        shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData},
+    },
 };
 
 use crate::{CalloopData, Compositor};
@@ -249,6 +252,8 @@ impl Compositor {
                 );
                 continue;
             };
+            // Smithay interpreta a localização de `map_element` como a posição
+            // da window geometry (área visível do SDK), não do buffer.
             self.space
                 .map_element(window, (pending.rect.x, pending.rect.y), false);
             let applied_at = Instant::now();
@@ -293,6 +298,23 @@ impl Compositor {
 }
 
 impl Compositor {
+    /// Entrega um evento do compositor (grab, menu, pedido de estado) ao host
+    /// e, por ele, à política do desktop no SDK.
+    pub fn send_event(&self, event: Event) {
+        if self.ipc_clients.is_empty() {
+            return;
+        }
+        tracing::info!(?event, "evento enviado ao host");
+        let Ok(packet) = fw_ipc::messages::encode(&ShellMessage::Event(event)) else {
+            return;
+        };
+        for client in &self.ipc_clients {
+            if let Err(error) = client.send(&packet) {
+                tracing::warn!(%error, "falha ao enviar evento ao host");
+            }
+        }
+    }
+
     /// Publica o estado das janelas (incluindo `decorations`) para o host e,
     /// por ele, para o store do SDK.
     pub fn send_snapshot(&self) {
@@ -320,6 +342,30 @@ impl Compositor {
                     .get(&surface.id().to_string())
                     .copied();
                 let geometry = self.space.element_geometry(window)?;
+                // `geometry` é o retângulo visível declarado pelo cliente;
+                // `bufferInsets` é a margem até a borda do buffer (sombra CSD).
+                // Smithay já devolve `geometry` recortada ao bbox.
+                let (geometry_loc, geometry_size) = with_states(surface, |states| {
+                    states
+                        .cached_state
+                        .get::<SurfaceCachedState>()
+                        .current()
+                        .geometry
+                        .map(|rect| (rect.loc, rect.size))
+                })
+                .unwrap_or((window.geometry().loc, window.geometry().size));
+                let bbox = window.bbox();
+                let insets = Insets {
+                    left: geometry_loc.x.max(0) as f64,
+                    top: geometry_loc.y.max(0) as f64,
+                    right: (bbox.size.w - geometry_loc.x - geometry_size.w).max(0) as f64,
+                    bottom: (bbox.size.h - geometry_loc.y - geometry_size.h).max(0) as f64,
+                };
+                let flags = self
+                    .window_flags
+                    .get(&surface.id().to_string())
+                    .copied()
+                    .unwrap_or_default();
                 // Cliente que não negocia desenha a própria moldura.
                 let decorations = decoration.unwrap_or(WireDecoration::Client);
                 Some(WindowSnapshot {
@@ -339,23 +385,31 @@ impl Compositor {
                         width: f64::from(geometry.size.w),
                         height: f64::from(geometry.size.h),
                     },
-                    buffer_insets: Insets {
-                        top: 0.0,
-                        right: 0.0,
-                        bottom: 0.0,
-                        left: 0.0,
-                    },
-                    restore_geometry: None,
-                    constraints: Constraints {
-                        min_width: 0.0,
-                        min_height: 0.0,
-                        max_width: None,
-                        max_height: None,
-                    },
+                    buffer_insets: insets,
+                    restore_geometry: self.restore_geometry.get(&surface.id().to_string()).map(
+                        |rect| fw_ipc::messages::Rect {
+                            x: f64::from(rect.x),
+                            y: f64::from(rect.y),
+                            width: f64::from(rect.width),
+                            height: f64::from(rect.height),
+                        },
+                    ),
+                    constraints: with_states(surface, |states| {
+                        let mut cached = states.cached_state.get::<SurfaceCachedState>();
+                        let cached = cached.current();
+                        Constraints {
+                            min_width: f64::from(cached.min_size.w),
+                            min_height: f64::from(cached.min_size.h),
+                            max_width: (cached.max_size.w > 0)
+                                .then_some(f64::from(cached.max_size.w)),
+                            max_height: (cached.max_size.h > 0)
+                                .then_some(f64::from(cached.max_size.h)),
+                        }
+                    }),
                     focused: false,
-                    minimized: false,
-                    maximized: false,
-                    fullscreen: false,
+                    minimized: flags.minimized,
+                    maximized: flags.maximized,
+                    fullscreen: flags.fullscreen,
                     floating: true,
                     urgent: false,
                     always_on_top: false,

@@ -35,9 +35,16 @@ export type Command = { "type": "setGeometry", serial: number, window: string, r
 
 export type GrabKind = "move" | "resize";
 
+/**
+ * Fase de um grab iniciado pelo cliente (`xdg_toplevel.move/resize`).
+ * O JS usa `start` para preparar snap/preview, `move` durante o arrasto e
+ * `end` (ou `cancelled`) para decidir o encaixe final.
+ */
+export type GrabPhase = "start" | "move" | "end";
+
 export type WindowRequest = { "kind": "minimize" } | { "kind": "maximize" } | { "kind": "unmaximize" } | { "kind": "fullscreen" } | { "kind": "unfullscreen" } | { "kind": "move" } | { "kind": "resize" } | { "kind": "activate" };
 
-export type Event = { "event": "grab", window: string, kind: GrabKind, edge: Edge | null, pointer: Point, output_id: string, cancelled: boolean, } | { "event": "windowMenu", window: string, at: Point, } | { "event": "windowRequest", window: string, request: WindowRequest, } | { "event": "keybind", combo: string, n: number | null, } | { "event": "hotplug", output: string, connected: boolean, };
+export type Event = { "event": "grab", window: string, kind: GrabKind, edge: Edge | null, pointer: Point, output_id: string, cancelled: boolean, phase: GrabPhase, } | { "event": "windowMenu", window: string, at: Point, } | { "event": "windowRequest", window: string, request: WindowRequest, } | { "event": "keybind", combo: string, n: number | null, } | { "event": "hotplug", output: string, connected: boolean, };
 
 export type Holes = { output_id: string, regions: Array<Rect>, mirror: Array<Rect>, };
 

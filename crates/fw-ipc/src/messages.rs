@@ -243,6 +243,19 @@ pub enum GrabKind {
     Resize,
 }
 
+/// Fase de um grab iniciado pelo cliente (`xdg_toplevel.move/resize`).
+/// O JS usa `start` para preparar snap/preview, `move` durante o arrasto e
+/// `end` (ou `cancelled`) para decidir o encaixe final.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum GrabPhase {
+    #[default]
+    Start,
+    Move,
+    End,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
@@ -268,6 +281,8 @@ pub enum Event {
         pointer: Point,
         output_id: String,
         cancelled: bool,
+        #[serde(default)]
+        phase: GrabPhase,
     },
     WindowMenu {
         window: String,
@@ -343,6 +358,7 @@ pub const TS_TYPES: &[fn() -> Result<String, ts_rs::ExportError>] = &[
     <Edge as TS>::export_to_string,
     <Command as TS>::export_to_string,
     <GrabKind as TS>::export_to_string,
+    <GrabPhase as TS>::export_to_string,
     <WindowRequest as TS>::export_to_string,
     <Event as TS>::export_to_string,
     <Holes as TS>::export_to_string,
@@ -462,6 +478,7 @@ mod tests {
             pointer: Point { x: 10.0, y: 20.0 },
             output_id: "output-0".into(),
             cancelled: false,
+            phase: GrabPhase::Start,
         }));
         roundtrip(&ShellMessage::Event(Event::WindowRequest {
             window: "w1".into(),

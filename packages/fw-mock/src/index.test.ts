@@ -6,6 +6,10 @@ import {
   mockState,
   mockWindow,
   applySnapshot,
+  onCommand,
+  receiveEvent,
+  resetMockState,
+  setMockState,
   regionsToClipPath,
   subtractRect,
   visibleRegions,
@@ -24,6 +28,68 @@ describe("snapshot do compositor", () => {
       ["org.gnome.TextEditor", "client"],
       ["org.kde.kate", "server"],
     ]);
+  });
+});
+
+describe("eventos do compositor", () => {
+  it("publica geometry/insets e estados do snapshot", () => {
+    applySnapshot({
+      type: "snapshot",
+      windows: [{
+        id: "csd", appId: "org.gnome.TextEditor",
+        geometry: { x: 61, y: 55, width: 300, height: 200 },
+        bufferInsets: { top: 12, right: 12, bottom: 12, left: 12 },
+        decorations: "client", maximized: true, minimized: false,
+      }],
+    });
+    const window = mockState().windows[0]!;
+    expect(window.bufferInsets).toEqual({ top: 12, right: 12, bottom: 12, left: 12 });
+    expect(window.maximized).toBe(true);
+  });
+
+  it("entrega grabs do cliente ao mock com fase, ponteiro e edge", () => {
+    resetMockState();
+    applySnapshot({
+      type: "snapshot",
+      windows: [{ id: "csd", appId: "org.gnome.TextEditor", geometry: { x: 0, y: 0, width: 300, height: 200 } }],
+    });
+    const seen: string[] = [];
+    const stop = onCommand((command) => {
+      if (command.type === "startResize") {
+        seen.push(`${command.edge}:${command.phase}:${command.pointer?.x}`);
+      }
+    });
+    receiveEvent({
+      type: "event", event: "grab", window: "csd", kind: "resize", edge: "top-left",
+      pointer: { x: 30, y: 40 }, output_id: "output-0", cancelled: false, phase: "start",
+    });
+    receiveEvent({
+      type: "event", event: "grab", window: "csd", kind: "resize", edge: "top-left",
+      pointer: { x: 34, y: 42 }, output_id: "output-0", cancelled: false, phase: "move",
+    });
+    stop();
+    expect(seen).toEqual(["top-left:start:30", "top-left:move:34"]);
+    expect(mockState().events.filter((event) => event.type === "grab")).toHaveLength(2);
+  });
+
+  it("entrega menu e pedidos de estado à política do desktop", () => {
+    resetMockState();
+    applySnapshot({
+      type: "snapshot",
+      windows: [{ id: "csd", appId: "org.gnome.TextEditor", geometry: { x: 0, y: 0, width: 300, height: 200 } }],
+    });
+    const policies: string[] = [];
+    setMockState({ onWindowRequest: (_window, request) => { policies.push(request.kind); return "accept"; } });
+    const menus: string[] = [];
+    const stop = onCommand((command) => {
+      if (command.type === "showMenu") menus.push(`${command.at.x},${command.at.y}`);
+    });
+    receiveEvent({ type: "event", event: "windowMenu", window: "csd", at: { x: 12, y: 34 } });
+    receiveEvent({ type: "event", event: "windowRequest", window: "csd", request: { kind: "maximize" } });
+    stop();
+    expect(menus).toEqual(["12,34"]);
+    expect(policies).toEqual(["maximize"]);
+    expect(mockState().events.map((event) => event.type)).toEqual(["window-menu", "window-request"]);
   });
 });
 

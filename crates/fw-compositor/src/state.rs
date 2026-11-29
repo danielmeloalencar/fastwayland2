@@ -50,6 +50,11 @@ pub struct Compositor {
     /// Último modo negociado por superfície (o protocolo KDE chama unset_mode
     /// e o Smithay limpa o campo antes do snapshot).
     pub surface_decorations: HashMap<String, fw_ipc::messages::DecorationMode>,
+    /// Estados de janela aplicados pelo compositor (o xdg-shell não tem estado
+    /// para minimizado e o snapshot precisa dos três sinais de forma estável).
+    pub window_flags: HashMap<String, WindowFlags>,
+    /// Geometria visível antes de maximizar/fullscreen, para restaurar depois.
+    pub restore_geometry: HashMap<String, GeometryRect>,
     pub geometry: GeometryTransactions,
     pub loop_signal: LoopSignal,
     pub compositor_state: CompositorState,
@@ -108,6 +113,8 @@ impl Compositor {
             decoration_policy: config.decorations,
             ipc_clients: Vec::new(),
             surface_decorations: HashMap::new(),
+            window_flags: HashMap::new(),
+            restore_geometry: HashMap::new(),
             geometry: GeometryTransactions::from_env(),
             loop_signal,
             compositor_state,
@@ -220,21 +227,37 @@ impl Compositor {
             if in_hole && self.shell_surface.as_ref() == Some(toplevel.wl_surface()) {
                 continue;
             }
-            let Some(location) = self
-                .space
-                .element_geometry(window)
-                .map(|geometry| geometry.loc)
-            else {
+            let Some(geometry) = self.space.element_geometry(window) else {
                 continue;
             };
-            if let Some((surface, point)) =
-                window.surface_under(position - location.to_f64(), WindowSurfaceType::ALL)
+            if self
+                .window_flags
+                .get(&toplevel.wl_surface().id().to_string())
+                .is_some_and(|flags| flags.minimized)
             {
-                return Some((surface, (point + location).to_f64()));
+                continue;
+            }
+            // `surface_under` espera um ponto relativo à origem do buffer.
+            // `element_geometry` já inclui o deslocamento de
+            // `xdg_surface.set_window_geometry`, então subtraímos esse offset
+            // para não deslocar o hit-test das margens CSD (ADR-005 §4).
+            let buffer_loc = geometry.loc - window.geometry().loc;
+            if let Some((surface, point)) =
+                window.surface_under(position - buffer_loc.to_f64(), WindowSurfaceType::ALL)
+            {
+                return Some((surface, (point + buffer_loc).to_f64()));
             }
         }
         None
     }
+}
+
+/// Estados que o compositor aplica como política padrão e publica no snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowFlags {
+    pub minimized: bool,
+    pub maximized: bool,
+    pub fullscreen: bool,
 }
 
 #[derive(Default)]

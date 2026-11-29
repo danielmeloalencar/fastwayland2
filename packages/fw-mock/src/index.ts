@@ -5,6 +5,7 @@ export {
   mockState,
   mockWindow,
   onCommand,
+  receiveEvent,
   resetMockState,
   setMockState,
 } from "fast-wayland";

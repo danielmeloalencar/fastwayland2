@@ -3,7 +3,7 @@ use smithay::{
     desktop::{
         find_popup_root_surface, get_popup_toplevel_coords, PopupKind, PopupManager, Space, Window,
     },
-    input::Seat,
+    input::{pointer::Focus, Seat},
     reexports::{
         wayland_protocols::xdg::{
             decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
@@ -30,7 +30,15 @@ use smithay::{
     },
 };
 
-use crate::{spike::SpikeState, Compositor};
+use fw_ipc::{
+    messages::{
+        Edge as WireEdge, Event, GrabKind, GrabPhase, Point as WirePoint,
+        WindowRequest as WireRequest,
+    },
+    GeometryRect,
+};
+
+use crate::{grab::ClientDragGrab, state::WindowFlags, Compositor};
 
 fn mapped_window(space: &Space<Window>, surface: &WlSurface) -> Option<Window> {
     space
@@ -162,19 +170,8 @@ impl XdgShellHandler for Compositor {
         surface: ToplevelSurface,
         _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
     ) {
-        let size = self
-            .space
-            .outputs()
-            .find_map(|output| output.current_mode().map(|mode| mode.size.to_logical(1)));
-        surface.with_pending_state(|state| {
-            state.size = size;
-            state.states.set(xdg_toplevel::State::Fullscreen);
-        });
-        surface.send_configure();
-        if let Some(window) = mapped_window(&self.space, surface.wl_surface()) {
-            self.space.map_element(window, (0, 0), false);
-        }
-        self.raise_shell();
+        self.emit_window_request(&surface, WireRequest::Fullscreen);
+        self.apply_window_state(&surface, false, true);
     }
 
     fn new_popup(&mut self, surface: PopupSurface, _positioner: PositionerState) {
@@ -198,24 +195,13 @@ impl XdgShellHandler for Compositor {
         surface.send_repositioned(token);
     }
 
-    // Pedidos abaixo são instrumentação do spike M0-09. O fast-wayland não
-    // implementa as políticas de grab/decoração até M1-06/M1-07; aqui apenas
-    // observamos o que cada toolkit realmente envia.
-
     fn move_request(
         &mut self,
         surface: ToplevelSurface,
         seat: wl_seat::WlSeat,
         serial: smithay::utils::Serial,
     ) {
-        let (grab, focus_matches) = grab_diagnostics(&surface, &seat, serial);
-        tracing::info!(
-            app_id = ?app_id_of(&surface),
-            serial = ?serial,
-            grab,
-            focus_matches,
-            "spike: xdg_toplevel.move"
-        );
+        self.start_client_drag(&surface, seat, serial, GrabKind::Move, None, (false, false));
     }
 
     fn resize_request(
@@ -225,14 +211,24 @@ impl XdgShellHandler for Compositor {
         serial: smithay::utils::Serial,
         edges: ResizeEdge,
     ) {
-        let (grab, focus_matches) = grab_diagnostics(&surface, &seat, serial);
-        tracing::info!(
-            app_id = ?app_id_of(&surface),
-            serial = ?serial,
-            ?edges,
-            grab,
-            focus_matches,
-            "spike: xdg_toplevel.resize"
+        let (edge, directions) = match edges {
+            ResizeEdge::TopLeft => (WireEdge::TopLeft, (true, true)),
+            ResizeEdge::Top => (WireEdge::Top, (false, true)),
+            ResizeEdge::TopRight => (WireEdge::TopRight, (false, true)),
+            ResizeEdge::Right => (WireEdge::Right, (false, false)),
+            ResizeEdge::BottomRight => (WireEdge::BottomRight, (false, false)),
+            ResizeEdge::Bottom => (WireEdge::Bottom, (false, false)),
+            ResizeEdge::BottomLeft => (WireEdge::BottomLeft, (true, false)),
+            ResizeEdge::Left => (WireEdge::Left, (true, false)),
+            _ => return,
+        };
+        self.start_client_drag(
+            &surface,
+            seat,
+            serial,
+            GrabKind::Resize,
+            Some(edge),
+            directions,
         );
     }
 
@@ -244,33 +240,52 @@ impl XdgShellHandler for Compositor {
         location: smithay::utils::Point<i32, smithay::utils::Logical>,
     ) {
         let (grab, focus_matches) = grab_diagnostics(&surface, &seat, serial);
-        tracing::info!(
-            app_id = ?app_id_of(&surface),
-            ?location,
-            grab,
-            focus_matches,
-            "spike: xdg_toplevel.show_window_menu"
-        );
+        if !grab || !focus_matches {
+            tracing::warn!(app_id = ?app_id_of(&surface), "show_window_menu com serial inválido");
+            surface.send_configure();
+            return;
+        }
+        // O protocolo fornece coordenadas surface-local; o SDK recebe coordenadas
+        // do output (ADR-005 §6).
+        let origin = mapped_window(&self.space, surface.wl_surface())
+            .and_then(|window| self.space.element_geometry(&window))
+            .map(|geometry| geometry.loc)
+            .unwrap_or_default();
+        self.send_event(Event::WindowMenu {
+            window: surface.wl_surface().id().to_string(),
+            at: WirePoint {
+                x: f64::from(location.x + origin.x),
+                y: f64::from(location.y + origin.y),
+            },
+        });
+        surface.send_configure();
+        self.send_snapshot();
     }
 
     fn minimize_request(&mut self, surface: ToplevelSurface) {
-        tracing::info!(app_id = ?app_id_of(&surface), "spike: xdg_toplevel.set_minimized");
+        self.emit_window_request(&surface, WireRequest::Minimize);
+        self.window_flags
+            .entry(surface.wl_surface().id().to_string())
+            .or_default()
+            .minimized = true;
+        // xdg-shell não tem estado `minimized`, mas exige o configure de ack.
         surface.send_configure();
+        self.send_snapshot();
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        tracing::info!(app_id = ?app_id_of(&surface), "spike: xdg_toplevel.set_maximized");
-        self.spike_set_state(surface.wl_surface(), SpikeState::Maximized);
+        self.emit_window_request(&surface, WireRequest::Maximize);
+        self.apply_window_state(&surface, true, false);
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        tracing::info!(app_id = ?app_id_of(&surface), "spike: xdg_toplevel.unset_maximized");
-        self.spike_set_state(surface.wl_surface(), SpikeState::None);
+        self.emit_window_request(&surface, WireRequest::Unmaximize);
+        self.apply_window_state(&surface, false, false);
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
-        tracing::info!(app_id = ?app_id_of(&surface), "spike: xdg_toplevel.unset_fullscreen");
-        self.spike_set_state(surface.wl_surface(), SpikeState::None);
+        self.emit_window_request(&surface, WireRequest::Unfullscreen);
+        self.apply_window_state(&surface, false, false);
     }
 
     fn grab(
@@ -284,6 +299,158 @@ impl XdgShellHandler for Compositor {
 }
 
 delegate_xdg_shell!(Compositor);
+
+impl Compositor {
+    fn emit_window_request(&self, surface: &ToplevelSurface, request: WireRequest) {
+        tracing::info!(app_id = ?app_id_of(surface), ?request, "pedido de estado do cliente");
+        self.send_event(Event::WindowRequest {
+            window: surface.wl_surface().id().to_string(),
+            request,
+        });
+    }
+
+    /// Valida o serial do botão e o cliente sob o ponteiro antes de instalar
+    /// o grab. Um pedido sem essas condições não pode originar de um clique
+    /// real na decoração do próprio cliente.
+    fn start_client_drag(
+        &mut self,
+        surface: &ToplevelSurface,
+        seat_resource: wl_seat::WlSeat,
+        serial: smithay::utils::Serial,
+        kind: GrabKind,
+        edge: Option<WireEdge>,
+        edges: (bool, bool),
+    ) {
+        let Some(seat) = Seat::<Compositor>::from_resource(&seat_resource) else {
+            return;
+        };
+        let Some(pointer) = seat.get_pointer() else {
+            return;
+        };
+        if !pointer.has_grab(serial) {
+            tracing::warn!(app_id = ?app_id_of(surface), "pedido de drag sem grab válido");
+            surface.send_configure();
+            return;
+        }
+        let Some(start_data) = pointer.grab_start_data() else {
+            return;
+        };
+        let Some((focus, _)) = start_data.focus.as_ref() else {
+            return;
+        };
+        if !focus.id().same_client_as(&surface.wl_surface().id()) {
+            tracing::warn!(app_id = ?app_id_of(surface), "pedido de drag de outro cliente");
+            surface.send_configure();
+            return;
+        }
+        let Some(window) = mapped_window(&self.space, surface.wl_surface()) else {
+            surface.send_configure();
+            return;
+        };
+        let Some(element_geometry) = self.space.element_geometry(&window) else {
+            return;
+        };
+        let geometry = window.geometry();
+        let window_id = surface.wl_surface().id().to_string();
+        if kind == GrabKind::Resize {
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Resizing);
+            });
+            surface.send_pending_configure();
+        }
+        let grab = ClientDragGrab::new(
+            start_data,
+            surface.clone(),
+            window_id.clone(),
+            "output-0".into(),
+            kind,
+            edge,
+            edges,
+            pointer.current_location(),
+            element_geometry.loc,
+            geometry.size,
+        );
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+        self.send_event(Event::Grab {
+            window: window_id,
+            kind,
+            edge,
+            pointer: WirePoint {
+                x: pointer.current_location().x,
+                y: pointer.current_location().y,
+            },
+            output_id: "output-0".into(),
+            cancelled: false,
+            phase: GrabPhase::Start,
+        });
+        tracing::info!(app_id = ?app_id_of(surface), ?kind, ?edge, "grab do cliente iniciado");
+    }
+
+    /// Política padrão: aceita maximizar/fullscreen e restaura a geometria
+    /// visível anterior. O evento enviado acima permite que o desktop
+    /// implemente uma política diferente.
+    fn apply_window_state(&mut self, surface: &ToplevelSurface, maximized: bool, fullscreen: bool) {
+        let id = surface.wl_surface().id().to_string();
+        let was_expanded = self
+            .window_flags
+            .get(&id)
+            .is_some_and(|flags| flags.maximized || flags.fullscreen);
+        if (maximized || fullscreen) && !was_expanded {
+            if let Some(geometry) = mapped_window(&self.space, surface.wl_surface())
+                .and_then(|window| self.space.element_geometry(&window))
+            {
+                self.restore_geometry.insert(
+                    id.clone(),
+                    GeometryRect {
+                        x: geometry.loc.x,
+                        y: geometry.loc.y,
+                        width: geometry.size.w,
+                        height: geometry.size.h,
+                    },
+                );
+            }
+        }
+        let size = self
+            .space
+            .outputs()
+            .next()
+            .and_then(|output| output.current_mode().map(|mode| mode.size.to_logical(1)));
+        surface.with_pending_state(|state| {
+            state.states.unset(xdg_toplevel::State::Maximized);
+            state.states.unset(xdg_toplevel::State::Fullscreen);
+            if maximized {
+                state.states.set(xdg_toplevel::State::Maximized);
+            }
+            if fullscreen {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+            }
+            if maximized || fullscreen {
+                if let Some(size) = size {
+                    state.size = Some(size);
+                }
+            }
+        });
+        surface.send_pending_configure();
+        if let Some(window) = mapped_window(&self.space, surface.wl_surface()) {
+            if maximized || fullscreen {
+                self.space.map_element(window, (0, 0), false);
+            } else if let Some(rect) = self.restore_geometry.get(&id).copied() {
+                self.space.map_element(window, (rect.x, rect.y), false);
+                self.restore_geometry.remove(&id);
+            }
+        }
+        self.window_flags.insert(
+            id,
+            WindowFlags {
+                minimized: false,
+                maximized,
+                fullscreen,
+            },
+        );
+        self.raise_shell();
+        self.send_snapshot();
+    }
+}
 
 impl Compositor {
     /// `auto` honra o pedido do cliente; sem pedido assume CSD. `server` e

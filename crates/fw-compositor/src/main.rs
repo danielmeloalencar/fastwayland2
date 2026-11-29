@@ -2,6 +2,7 @@ mod config;
 mod control;
 mod drm;
 mod geometry;
+mod grab;
 mod handlers;
 mod input;
 mod shell;

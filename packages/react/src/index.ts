@@ -32,6 +32,7 @@ import type {
   WidgetProps,
   BackdropProps,
   WindowGrabEvent,
+  WindowRequest,
   DesktopProps,
   KeybindOptions,
   App,
@@ -76,16 +77,40 @@ export function cx(...values: Array<string | false | null | undefined>): string 
   return values.filter(Boolean).join(" ");
 }
 
+export type GrabPhase = "start" | "move" | "end";
+
+interface EventMeta {
+  phase?: GrabPhase;
+  pointer?: Point;
+  outputId?: string;
+  cancelled?: boolean;
+}
+
 type Command =
-  | { type: "focus" | "raise" | "close" | "minimize" | "toggleMaximize" | "toggleFullscreen" | "startMove"; window: string }
-  | { type: "startResize"; window: string; edge: Edge }
-  | { type: "showMenu"; window: string; at: Point }
-  | { type: "setGeometry"; window: string; rect: Rect };
+  | ({ type: "focus" | "raise" | "close" | "minimize" | "toggleMaximize" | "toggleFullscreen" | "startMove"; window: string } & EventMeta)
+  | ({ type: "startResize"; window: string; edge: Edge } & EventMeta)
+  | ({ type: "showMenu"; window: string; at: Point } & EventMeta)
+  | ({ type: "setGeometry"; window: string; rect: Rect } & EventMeta);
 
 type EventRecord =
-  | { type: "grab"; window: string; kind: "move" | "resize"; edge?: Edge; pointer: Point; outputId: string }
+  | ({ type: "grab"; window: string; kind: "move" | "resize"; edge?: Edge; pointer: Point; outputId: string } & EventMeta)
   | { type: "window-menu"; window: string; at: Point }
   | { type: "window-request"; window: string; request: string };
+
+/** Evento enviado pelo compositor pelo IPC (`ShellMessage::Event`). */
+export interface WireEvent {
+  type: "event";
+  event: "grab" | "windowMenu" | "windowRequest" | "keybind" | "hotplug";
+  window?: string;
+  kind?: "move" | "resize";
+  edge?: Edge | null;
+  pointer?: Point;
+  output_id?: string;
+  cancelled?: boolean;
+  phase?: GrabPhase;
+  at?: Point;
+  request?: { kind: WindowRequest["kind"] };
+}
 
 export interface DesktopState {
   windows: WindowState[];
@@ -161,17 +186,9 @@ function dispatch(command: Command): void {
   }
 }
 
-export interface WireWindow {
+export interface WireWindow extends Partial<Omit<WindowState, "focus" | "raise" | "close" | "minimize" | "restore" | "toggleMaximize" | "toggleFullscreen" | "moveToWorkspace" | "moveToOutput" | "setGeometry" | "setAlwaysOnTop" | "startMove" | "startResize" | "showMenu">> {
   id: string;
   appId: string;
-  title?: string;
-  icon?: string;
-  pid?: number;
-  geometry: Rect;
-  decorations?: "server" | "client" | "none";
-  maximized?: boolean;
-  fullscreen?: boolean;
-  focused?: boolean;
 }
 
 export interface WireSnapshot {
@@ -185,18 +202,57 @@ export interface WireSnapshot {
 export function applySnapshot(snapshot: WireSnapshot): void {
   if (snapshot.type !== "snapshot") return;
   const windows = (snapshot.windows ?? []).map((window) => makeWindow({
-    id: window.id,
-    appId: window.appId,
+    ...window,
     title: window.title ?? window.appId,
     icon: window.icon ?? "",
     pid: window.pid ?? 0,
     geometry: window.geometry,
     decorations: window.decorations ?? "client",
-    maximized: window.maximized ?? false,
-    fullscreen: window.fullscreen ?? false,
-    focused: window.focused ?? false,
   }));
   setMockState({ windows });
+}
+
+/** Entrega eventos do compositor à política do desktop e ao store de testes. */
+export function receiveEvent(message: WireEvent): void {
+  if (message.type !== "event") return;
+  const recordEvent = (event: EventRecord) => {
+    state = { ...state, events: [...state.events, event] };
+  };
+  if (message.event === "grab" && message.window) {
+    const phase = message.phase ?? "start";
+    const command: Command = {
+      type: message.kind === "resize" ? "startResize" : "startMove",
+      window: message.window,
+      ...(message.kind === "resize" && message.edge ? { edge: message.edge } : {}),
+      phase,
+      pointer: message.pointer ?? { x: 0, y: 0 },
+      outputId: message.output_id ?? "output-0",
+      cancelled: message.cancelled ?? false,
+    } as Command;
+    recordEvent({
+      type: "grab",
+      window: message.window,
+      kind: message.kind ?? "move",
+      edge: message.edge ?? undefined,
+      pointer: message.pointer ?? { x: 0, y: 0 },
+      outputId: message.output_id ?? "output-0",
+      phase,
+      cancelled: message.cancelled ?? false,
+    });
+    for (const handler of commandHandlers) handler(command);
+  } else if (message.event === "windowMenu" && message.window) {
+    const at = message.at ?? { x: 0, y: 0 };
+    recordEvent({ type: "window-menu", window: message.window, at });
+    for (const handler of commandHandlers) {
+      handler({ type: "showMenu", window: message.window, at });
+    }
+  } else if (message.event === "windowRequest" && message.window) {
+    const request = message.request?.kind ?? "activate";
+    recordEvent({ type: "window-request", window: message.window, request });
+    const window = state.windows.find((entry) => entry.id === message.window);
+    if (window) state.onWindowRequest?.(window, { kind: request });
+  }
+  notify();
 }
 
 if (typeof window !== "undefined") {
@@ -205,9 +261,9 @@ if (typeof window !== "undefined") {
   };
   const fw = target.fw ?? (target.fw = {});
   fw.receive = (message: unknown) => {
-    if (message && typeof message === "object" && "type" in message) {
-      applySnapshot(message as WireSnapshot);
-    }
+    if (!message || typeof message !== "object" || !("type" in message)) return;
+    if (message.type === "snapshot") applySnapshot(message as WireSnapshot);
+    else if (message.type === "event") receiveEvent(message as WireEvent);
   };
 }
 
@@ -567,13 +623,17 @@ export function useWindowGrab(handlers: {
 }): void {
   const callback = useCallback((command: Command) => {
     if (command.type !== "startMove" && command.type !== "startResize") return;
-    handlers.onStart?.({
+    const event: WindowGrabEvent = {
       window: state.windows.find((window) => window.id === command.window) as WindowState,
       kind: command.type === "startMove" ? "move" : "resize",
       edge: command.type === "startResize" ? command.edge : undefined,
-      pointer: { x: 0, y: 0 },
-      outputId: "output-0",
-    });
+      pointer: command.pointer ?? { x: 0, y: 0 },
+      outputId: command.outputId ?? "output-0",
+      cancelled: command.cancelled ?? false,
+    };
+    if (command.phase === "move") handlers.onMove?.(event);
+    else if (command.phase === "end") handlers.onEnd?.(event);
+    else handlers.onStart?.(event);
   }, [handlers]);
   useEffect(() => onCommand(callback), [callback]);
 }

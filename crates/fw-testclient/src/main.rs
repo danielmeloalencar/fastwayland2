@@ -24,6 +24,8 @@ struct SurfaceSpec {
     app_id: &'static str,
     title: &'static str,
     fullscreen: bool,
+    /// Modo de instrumentação CSD: responde a cliques com pedidos do protocolo.
+    csd: bool,
 }
 
 struct State {
@@ -37,11 +39,12 @@ struct State {
     seat: Option<wl_seat::WlSeat>,
     pointer: Option<wl_pointer::WlPointer>,
     spec: SurfaceSpec,
+    csd_step: u32,
 }
 
 fn usage() {
     println!(
-        "fw-testclient (spikes M0-05/M0-06)\n\nUso:\n  fw-testclient --solid\n  fw-testclient --scene <a|b|c>\n\nAbre um toplevel via xdg-shell/wl_shm, fullscreen verde ou uma das três janelas coloridas da cena."
+        "fw-testclient (spikes M0-05/M0-06 e instrumentação CSD M1-07)\n\nUso:\n  fw-testclient --solid\n  fw-testclient --scene <a|b|c>\n  fw-testclient --csd\n\n`--csd` abre uma janela com window geometry deslocada (sombras) e, a cada\nclique, pede move/resize/menu/maximize/unmaximize/fullscreen/unfullscreen/\nminimize, em ciclo, usando o serial real do botão."
     );
 }
 
@@ -61,9 +64,19 @@ fn options() -> Result<Option<SurfaceSpec>, String> {
         app_id: "dev.fast_wayland.TestSolid",
         title: "fast-wayland solid client",
         fullscreen: true,
+        csd: false,
     };
     match args.as_slice() {
         [mode] if mode == "--solid" => Ok(Some(solid)),
+        [mode] if mode == "--csd" => Ok(Some(SurfaceSpec {
+            width: 360,
+            height: 260,
+            color: [0x30, 0x60, 0xc0, 0xff],
+            app_id: "dev.fast_wayland.TestA",
+            title: "fast-wayland csd client",
+            fullscreen: false,
+            csd: true,
+        })),
         [mode, name] if mode == "--scene" => {
             let (color, app_id, title) = match name.as_str() {
                 "a" => (
@@ -90,6 +103,7 @@ fn options() -> Result<Option<SurfaceSpec>, String> {
                 app_id,
                 title,
                 fullscreen: false,
+                csd: false,
             }))
         }
         _ => {
@@ -118,6 +132,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         seat: None,
         pointer: None,
         spec,
+        csd_step: 0,
     };
     println!("cliente {} iniciado", spec.app_id);
     while state.running {
@@ -203,6 +218,10 @@ impl State {
         let toplevel = xdg_surface.get_toplevel(qh, ());
         toplevel.set_title(self.spec.title.into());
         toplevel.set_app_id(self.spec.app_id.into());
+        if self.spec.csd {
+            // Origem deslocada dentro do buffer: margens de sombra CSD.
+            xdg_surface.set_window_geometry(20, 15, 320, 230);
+        }
         if self.spec.fullscreen {
             toplevel.set_fullscreen(None);
         }
@@ -319,7 +338,70 @@ delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wl_buffer::WlBuffer);
 delegate_noop!(State: ignore wl_seat::WlSeat);
-delegate_noop!(State: ignore wl_pointer::WlPointer);
+
+impl Dispatch<wl_pointer::WlPointer, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if !state.spec.csd {
+            return;
+        }
+        let wl_pointer::Event::Button {
+            serial,
+            button,
+            state: wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed),
+            ..
+        } = event
+        else {
+            return;
+        };
+        let (Some(seat), Some((_, toplevel))) = (&state.seat, &state.xdg_surface) else {
+            return;
+        };
+        let step = state.csd_step;
+        state.csd_step += 1;
+        let _ = button;
+        match step % 8 {
+            0 => {
+                toplevel._move(seat, serial);
+                println!("csd: move serial={serial}");
+            }
+            1 => {
+                toplevel.resize(seat, serial, xdg_toplevel::ResizeEdge::BottomRight);
+                println!("csd: resize serial={serial}");
+            }
+            2 => {
+                toplevel.show_window_menu(seat, serial, 10, 10);
+                println!("csd: show_window_menu serial={serial}");
+            }
+            3 => {
+                toplevel.set_maximized();
+                println!("csd: set_maximized");
+            }
+            4 => {
+                toplevel.unset_maximized();
+                println!("csd: unset_maximized");
+            }
+            5 => {
+                toplevel.set_fullscreen(None);
+                println!("csd: set_fullscreen");
+            }
+            6 => {
+                toplevel.unset_fullscreen();
+                println!("csd: unset_fullscreen");
+            }
+            _ => {
+                toplevel.set_minimized();
+                println!("csd: set_minimized");
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
