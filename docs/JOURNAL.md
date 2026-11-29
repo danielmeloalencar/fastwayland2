@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-02
+- `fw-ipc` v1: mensagens `snapshot/patch/command/event/holes/ack` com serde e derivação `ts-rs` (pin 11.0.1); 26 testes Rust, incluindo roundtrip de todas as famílias e rejeição de mensagens desconhecidas. Gerador `generate_types` escreve `packages/core/src/generated/ipc.d.ts`; `scripts/check.sh` agora roda `--check` e falha se o arquivo divergir (testado com divergência temporária).
+- Decisões: `u64` do fio vira `number` no TS para casar com `WindowState`; enum `Event` usa tag `event` porque `kind` já é campo do evento de grab; referência GPL consultada apenas para o padrão de validação por `type`, sem código copiado.
+- O seqpacket antigo de geometria continua nos spikes até a integração em M1-04/M1-05. `scripts/check.sh` verde; STATUS regenerado; próxima M1-03 (`fw-shell-host` produtivo).
+
 ### 2026-11-29 · @opencode · done M1-01
 - Base do compositor consolidada: `config.rs` carrega JSON de `--config`/`FW_CONFIG`/arquivo padrão com defaults, valida antes de qualquer backend e deixa a CLI sobrepor; `Compositor::new` recebe a config (seat/repeat); `--help` agora documenta o binário de produção. 4 testes novos, 13 no crate.
 - Evidência `target/m1-01/backends/`: `help=ok`, `config_validation=ok`, `winit_backend=ok`. DRM permanece selecionável e coberto pela evidência real de M0-08; não foi reexecutado sem TTY/validação humana.

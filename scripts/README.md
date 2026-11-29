@@ -3,7 +3,9 @@
 Todos os caminhos são resolvidos a partir da raiz do repositório; os scripts podem ser chamados de qualquer diretório.
 
 ## `check.sh`
-Verificação obrigatória e não interativa para desenvolvimento e CI. Valida o ROADMAP e a sincronia do STATUS sem regravar documentos, depois executa formatação, clippy, testes Rust, typecheck e testes JS. Não executa testes de hardware nem de conformidade.
+Verificação obrigatória e não interativa para desenvolvimento e CI. Valida o ROADMAP e a sincronia do STATUS sem regravar documentos, depois executa formatação, clippy, testes Rust, checagem dos tipos gerados (`generate_types --check`), typecheck e testes JS. Não executa testes de hardware nem de conformidade.
+
+Para atualizar os tipos do IPC após mudar `crates/fw-ipc/src/messages.rs`, rode `cargo run -p fw-ipc --bin generate_types -- packages/core/src/generated/ipc.d.ts` e commite o arquivo resultante; se ele divergir do Rust, `scripts/check.sh` falha.
 
 Se o STATUS estiver desatualizado, regenere-o explicitamente:
 
