@@ -1,0 +1,10 @@
+[package]
+name = "fw-wpe-spike"
+description = "Binário do spike M0-10 que mede RSS e quadros do WPE em processo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+fw-wpe-sys = { path = "../fw-wpe-sys" }

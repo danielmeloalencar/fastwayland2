@@ -1,0 +1,13 @@
+[package]
+name = "fw-wpe-sys"
+description = "FFI isolada do WPE WebKit 2.0 e WPEBackend-fdo para o spike M0-10"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[build-dependencies]
+cc = "1.2"
+pkg-config = "0.3"

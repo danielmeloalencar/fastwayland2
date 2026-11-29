@@ -616,6 +616,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fw-wpe-spike"
+version = "0.1.0"
+dependencies = [
+ "fw-wpe-sys",
+]
+
+[[package]]
+name = "fw-wpe-sys"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
+
+[[package]]
 name = "gbm"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
