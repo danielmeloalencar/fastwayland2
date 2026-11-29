@@ -31,16 +31,15 @@ case "$ACTION" in
     chmod 0700 "$RUN_DIR"
 
     journal_cmd=(journalctl -f -u systemd-logind -u gdm --output=short-precise)
-    sudo_ok=0
-    if ! sudo -n true 2>/dev/null; then
-      # Este script é executado interativamente via SSH; pedir a senha agora
-      # evita que o sampler em background falhe silenciosamente depois.
-      sudo -v 2>/dev/null || true
+    # O sampler precisa de root para /sys/kernel/debug/dri/0/clients. Sem sudo
+    # a prova ficaria incompleta, então falhar agora é melhor que capturar
+    # apenas "uma senha é necessária" nos arquivos de evidência.
+    if ! sudo -v; then
+      echo "sudo interativo falhou; execute este script em um terminal SSH interativo" >&2
+      exit 1
     fi
-    if sudo -n true 2>/dev/null; then
-      sudo_ok=1
-      journal_cmd=(sudo -n "${journal_cmd[@]}")
-    fi
+    sudo_ok=1
+    journal_cmd=(sudo -n "${journal_cmd[@]}")
     setsid "${journal_cmd[@]}" > "$RUN_DIR/journal.log" 2>&1 &
     journal_pid=$!
 
