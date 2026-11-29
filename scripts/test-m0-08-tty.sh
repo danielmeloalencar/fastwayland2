@@ -61,7 +61,7 @@ EOF
   exit 1
 fi
 
-for command in cargo ssh socat setsid chvt fgconsole timeout tar mktemp; do
+for command in cargo ssh socat setsid chvt fgconsole timeout tar mktemp strace; do
   command -v "$command" >/dev/null || {
     echo "dependência ausente: $command" >&2
     exit 1
@@ -88,6 +88,15 @@ fi
 if [[ ! "$RESTORE_VT" =~ ^[0-9]+$ ]]; then
   echo "o VT do desktop deve ser numérico, por exemplo 2" >&2
   exit 2
+fi
+if [[ -n "${FW_DRM_LIBSEAT_BACKEND:-}" ]]; then
+  case "$FW_DRM_LIBSEAT_BACKEND" in
+    logind|seatd|builtin) ;;
+    *)
+      echo "FW_DRM_LIBSEAT_BACKEND deve ser logind, seatd ou builtin (não 'auto')" >&2
+      exit 2
+      ;;
+  esac
 fi
 
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -176,8 +185,8 @@ trap 'exit 143' TERM
   echo "restore_vt=$RESTORE_VT"
   echo "mode=$MODE"
   echo "watchdog_seconds=${FW_DRM_WATCHDOG_SECONDS:-10}"
-  echo "strace=${FW_DRM_STRACE:-0}"
-  echo "libseat_backend=${FW_DRM_LIBSEAT_BACKEND:-auto}"
+  echo "strace=${FW_DRM_STRACE:-1}"
+  echo "libseat_backend=${FW_DRM_LIBSEAT_BACKEND:-unset}"
   cargo build -p fw-compositor -p fw-testclient
 } 2>&1 | tee "$RUN_DIR/build.log"
 

@@ -35,7 +35,7 @@ if [[ "$LOCAL_SHORTCUT_ONLY" != "1" && -z "${FW_DRM_SSH_TARGET:-}" ]]; then
   echo "FW_DRM_SSH_TARGET é obrigatório na sonda por SSH" >&2
   exit 1
 fi
-for command in ssh socat setsid chvt fgconsole loginctl journalctl fuser lsof timeout awk mktemp comm; do
+for command in ssh socat setsid chvt fgconsole loginctl journalctl fuser lsof timeout awk mktemp comm strace; do
   command -v "$command" >/dev/null || { echo "dependência ausente: $command" >&2; exit 1; }
 done
 [[ -x "$BIN" && -x "$CLIENT" ]] || { echo "binários do compositor/cliente ausentes" >&2; exit 1; }
@@ -361,14 +361,19 @@ start_case() {
   local log="$EVIDENCE/$name.log"
   rm -f "$CURRENT_CONTROL"
   : >"$log"
-  local -a trace=()
-  if [[ "${FW_DRM_STRACE:-0}" == "1" ]]; then
+  local -a trace=() backend_env=()
+  if [[ "${FW_DRM_STRACE:-1}" == "1" ]]; then
     command -v strace >/dev/null || { echo "strace solicitado mas ausente" >&2; return 1; }
     trace=(strace -f -yy -s 128 -e trace=ioctl,connect,openat -o "$EVIDENCE/$name.strace")
     printf '%s_strace_wrapper=on file=%s\n' "$name" "$EVIDENCE/$name.strace" \
       >> "$EVIDENCE/progress.txt"
   fi
-  setsid env LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-auto}" \
+  # `auto` NÃO é nome de backend da libseat: exportar isso faz Seat::open
+  # falhar com EINVAL. Só repassar quando explicitamente forçado.
+  if [[ -n "${LIBSEAT_BACKEND:-}" ]]; then
+    backend_env+=("LIBSEAT_BACKEND=$LIBSEAT_BACKEND")
+  fi
+  setsid env "${backend_env[@]}" \
     RUST_LOG=fw_compositor=debug,smithay=info,smithay::backend::drm::device::atomic=debug,smithay::backend::session=debug,libseat=info \
     "${trace[@]}" "$BIN" --backend drm --control-socket "$CURRENT_CONTROL" \
     --command "$CLIENT" --solid >>"$log" 2>&1 &
@@ -533,7 +538,7 @@ run_ssh_case() {
 
 printf 'tty=%s\ntest_vt=%s\nrestore_vt=%s\nssh_target=%s\ncontrol_dir=%s\nlibseat_backend=%s\nstrace=%s\n' \
   "$TTY_DEVICE" "$TEST_VT" "$RESTORE_VT" "${FW_DRM_SSH_TARGET:-}" "$CONTROL_DIR" \
-  "${LIBSEAT_BACKEND:-auto}" "${FW_DRM_STRACE:-0}" \
+  "${LIBSEAT_BACKEND:-unset}" "${FW_DRM_STRACE:-1}" \
   > "$EVIDENCE/environment.txt"
 : > "$EVIDENCE/progress.txt"
 : > "$EVIDENCE/vt-restore.txt"
