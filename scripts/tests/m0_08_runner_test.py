@@ -208,8 +208,13 @@ class RunnerTest(unittest.TestCase):
             "ssh_remote_stop=ok_sem_watchdog",
             "watchdog=disparo_e_restauração_comprovados",
             "vt_restore=ok",
+            "vt_handoff=final_only",
         ):
             self.assertIn(marker, summary)
+        vt_log = (self.evidence / "m0-08-drm-tty" / "vt-restore.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("origin=between_", vt_log)
 
     def test_local_shortcut_probe_needs_no_ssh(self):
         result = self.run_runner(

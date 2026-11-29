@@ -3,6 +3,9 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Reestruturação preparada para revisão, sem hardware: removidos `restore_vt between_*` e os `sleep 3` entre sessões — as três sessões agora são consecutivas no VT de teste, sem estressar o handoff VT2→VT3 com o mutter. A restauração final tenta `loginctl activate <sessão-do-VT2>` (SwitchTo coordenado) antes do `chvt`, com fallback. Marcadores `vt_handoff=final_only` e `method=` registrados; testes mock atualizados para exigir ausência de `origin=between_*`. Nenhuma execução real foi autorizada.
+
+### 2026-11-29 · @opencode · M0-08
 - Repetição do ensaio completo `target/m0-08-tty/20261129T044706Z-190762/`: **stop-conditions atingidas**. 1ª sessão passou (atalho, `exit_status=0`, restauração OK) e o VT2 foi restaurado. A 2ª sessão levou ~8s para iniciar o EGL, recebeu `Disable callback` da libseat e, no primeiro quadro, o `MODE_ATOMIC` falhou com `Permission denied (os error 13)` (`New screen configuration invalid!`); o compositor saiu com erro, a restauração do CRTC também falhou com `EPERM` e o runner abortou antes da terceira sessão. O usuário confirmou que, ao voltar ao desktop, o input ficou lento/travou. Isso é a recorrência do mecanismo (b): master/modeset revogado entre sessões, agora com logind forçado e backend provado por `connect()` ao D-Bus.
 - O monitor do host `target/m0-08-monitor/20261129T044654Z-190412/` não produziu journal/sampler úteis: os arquivos só contêm `sudo: uma senha é necessária`. Corrigido o script para exigir `sudo -v` interativo e falhar antes de iniciar, em vez de gerar evidência vazia. Nenhuma nova execução em hardware foi feita pelo agente; M0-08 permanece bloqueada e não deve ser repetida até que a causa externa da revogação seja identificada.
 

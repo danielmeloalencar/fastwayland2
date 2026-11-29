@@ -247,11 +247,12 @@ fi
 if [[ "$MODE" == "full" ]]; then
   cat <<EOF
 
-MODO COMPLETO começa em 5 segundos: TRÊS sessões TTY. Ctrl+C cancela antes de
-abrir DRM. Na 1ª tela verde, aguarde ~2s e pressione APENAS Ctrl+Alt+Shift+Esc.
-Não troque de VT manualmente, mesmo se os monitores apagarem. Nas próximas duas
-sessões não toque nada: SSH e watchdog encerram automaticamente. Há 3s de VT2
-entre elas; não interaja nesses intervalos. Se algo falhar, pare e envie os logs.
+MODO COMPLETO começa em 5 segundos: TRÊS sessões consecutivas no VT de teste.
+Ctrl+C cancela antes de abrir DRM. Na 1ª tela verde, aguarde ~2s e pressione
+APENAS Ctrl+Alt+Shift+Esc. Não troque de VT manualmente, mesmo se apagarem.
+Nas próximas duas sessões não toque nada: SSH e watchdog encerram automaticamente.
+Não há retorno ao GNOME entre sessões; VT2 é restaurado uma única vez no final.
+Se algo falhar, pare e envie os logs.
 EOF
 elif [[ "$MODE" == "local-shortcut" ]]; then
   cat <<EOF

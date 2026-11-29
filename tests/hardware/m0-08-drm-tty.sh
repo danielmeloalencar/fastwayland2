@@ -189,12 +189,33 @@ activate_vt() {
   return 1
 }
 
+vt_session_id() {
+  loginctl list-sessions --no-legend 2>/dev/null \
+    | awk -v tty="tty$1" '{ for (i = 1; i <= NF; i++) if ($i == tty) { print $1; exit } }'
+}
+
 restore_vt() {
-  local origin="$1"
-  if activate_vt "$RESTORE_VT"; then
-    printf 'vt_restore=ok origin=%s vt=%s\n' "$origin" "$RESTORE_VT" | tee -a "$EVIDENCE/vt-restore.txt"
+  local origin="$1" method='' sid
+  sid="$(vt_session_id "$RESTORE_VT")"
+  # Handoff coordenado pelo logind (SwitchTo) antes de chvt cru.
+  if [[ -n "$sid" ]] && loginctl activate "$sid" >/dev/null 2>&1; then
+    for _ in $(seq 1 100); do
+      if [[ "$(fgconsole 2>/dev/null || true)" == "$RESTORE_VT" ]]; then
+        method=logind_activate
+        break
+      fi
+      sleep 0.1
+    done
+  fi
+  if [[ -z "$method" ]] && activate_vt "$RESTORE_VT"; then
+    method=chvt
+  fi
+  if [[ -n "$method" ]]; then
+    printf 'vt_restore=ok origin=%s vt=%s method=%s\n' \
+      "$origin" "$RESTORE_VT" "$method" | tee -a "$EVIDENCE/vt-restore.txt"
   else
-    printf 'vt_restore=FAIL origin=%s vt=%s\n' "$origin" "$RESTORE_VT" | tee -a "$EVIDENCE/vt-restore.txt" >&2
+    printf 'vt_restore=FAIL origin=%s vt=%s\n' "$origin" "$RESTORE_VT" \
+      | tee -a "$EVIDENCE/vt-restore.txt" >&2
     return 1
   fi
 }
@@ -623,7 +644,7 @@ fi
 printf '\nA primeira sessão exibirá uma tela verde. Ao vê-la, aguarde dois segundos e\n'
 printf 'pressione fisicamente Ctrl+Alt+Shift+Esc. O watchdog independente encerrará em %ss.\n' \
   "$WATCHDOG_SECONDS"
-printf 'Entre as sessões, o VT de origem reaparecerá por 3s; não interaja com ele.\n'
+printf 'As três sessões são consecutivas no VT %s: sem retorno ao GNOME entre elas.\n' "$TEST_VT"
 printf 'As duas próximas telas verdes serão encerradas automaticamente por SSH e watchdog.\n'
 sleep 5
 start_case emergency
@@ -637,12 +658,10 @@ if grep -Eq 'watchdog disparado|encerramento remoto solicitado' "$EVIDENCE/emerg
   echo "a primeira sessão terminou pelo watchdog/remoto, não pelo atalho" >&2
   exit 1
 fi
-restore_vt between_emergency_ssh
-sleep 3
-
+# Sem restore_vt intermediário: o retorno VT2→VT3 entre sessões estressa o
+# handoff com o mutter e já provocou MODE_ATOMIC EACCES. start_case confirma
+# que o VT de teste continua ativo.
 run_ssh_case ssh
-restore_vt between_ssh_watchdog
-sleep 3
 
 printf '\nA terceira tela verde permanecerá por até %ss. Não pressione teclas nem troque de VT:\n' "$WATCHDOG_SECONDS"
 printf 'o watchdog a encerrará e restaurará o VT %s automaticamente.\n' "$RESTORE_VT"
@@ -680,6 +699,7 @@ observe_session_stability || exit 1
   echo "ssh_remote_stop=ok_sem_watchdog"
   echo "watchdog=disparo_e_restauração_comprovados"
   echo "vt_restore=ok"
+  echo "vt_handoff=final_only"
   echo "session_stability=ok"
   echo "diagnostics=coletados_em_paralelo (fgconsole/logind/journal/fuser/lsof)"
   echo "scope=um dispositivo/conector/output; sem hotplug ou multi-output"
