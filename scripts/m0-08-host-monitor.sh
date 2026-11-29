@@ -9,6 +9,7 @@ usage() {
 Uso:
   scripts/m0-08-host-monitor.sh start
   scripts/m0-08-host-monitor.sh stop [diretorio]
+  scripts/m0-08-host-monitor.sh validate [diretorio]
 
 start inicia, em segundo plano:
   journal.log  -> journalctl -f -u systemd-logind -u gdm
@@ -66,6 +67,30 @@ case "$ACTION" in
     echo "monitor_started=ok dir=$RUN_DIR"
     echo "journal.log=$RUN_DIR/journal.log"
     echo "sampler.log=$RUN_DIR/sampler.log (pid=$sampler_pid)"
+    ;;
+  validate)
+    target="${2:-$RUN_ROOT/latest}"
+    for name in journal.log sampler.log; do
+      file="$target/$name"
+      [[ -s "$file" ]] || { echo "validate=FAIL $file vazio/ausente" >&2; exit 1; }
+      if grep -q 'sudo: uma senha' "$file"; then
+        echo "validate=FAIL $file contém erro de sudo" >&2
+        exit 1
+      fi
+    done
+    grep -q -i -E 'logind|gdm|seat' "$target/journal.log" || {
+      echo "validate=FAIL journal.log sem linhas reais de logind/gdm" >&2
+      exit 1
+    }
+    grep -q '^--- dri/0/clients ---' "$target/sampler.log" || {
+      echo "validate=FAIL sampler.log sem amostras de dri/0/clients" >&2
+      exit 1
+    }
+    grep -q -E '^[0-9]+\.[0-9]+$' "$target/sampler.log" || {
+      echo "validate=FAIL sampler.log sem timestamps" >&2
+      exit 1
+    }
+    echo "monitor_validation=ok dir=$target"
     ;;
   stop)
     target="${2:-$RUN_ROOT/latest}"

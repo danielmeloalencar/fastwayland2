@@ -3,6 +3,7 @@
 import os
 import pathlib
 import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
@@ -57,6 +58,34 @@ class M08ScriptsTest(unittest.TestCase):
         result = run(MONITOR_SCRIPT, "--help")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("journal.log", result.stdout)
+
+    def test_host_monitor_validation_accepts_real_samples(self):
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
+            target = pathlib.Path(directory)
+            (target / "journal.log").write_text(
+                "systemd-logind[1]: Seat seat0 changed\n", encoding="utf-8"
+            )
+            (target / "sampler.log").write_text(
+                "1730000000.123456\nfgconsole=3\n--- dri/0/clients ---\n"
+                "   PID  USER  DEVICE\n",
+                encoding="utf-8",
+            )
+            result = run(MONITOR_SCRIPT, "validate", str(target))
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("monitor_validation=ok", result.stdout)
+
+    def test_host_monitor_validation_rejects_sudo_error(self):
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
+            target = pathlib.Path(directory)
+            (target / "journal.log").write_text(
+                "sudo: uma senha é necessária\n", encoding="utf-8"
+            )
+            (target / "sampler.log").write_text(
+                "sudo: uma senha é necessária\n", encoding="utf-8"
+            )
+            result = run(MONITOR_SCRIPT, "validate", str(target))
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("validate=FAIL", result.stdout)
 
     def test_host_monitor_rejects_unknown_action(self):
         result = run(MONITOR_SCRIPT, "explodir")
