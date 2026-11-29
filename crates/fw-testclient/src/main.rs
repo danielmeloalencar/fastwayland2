@@ -1,17 +1,18 @@
 use std::{
     error::Error,
     fs::File,
-    io::{BufWriter, Write},
+    io::{BufWriter, ErrorKind, Write},
     os::fd::AsFd,
 };
 
 use wayland_client::{
+    backend::WaylandError,
     delegate_noop,
     protocol::{
         wl_buffer, wl_callback, wl_compositor, wl_pointer, wl_registry, wl_seat, wl_shm,
         wl_shm_pool, wl_surface,
     },
-    Connection, Dispatch, QueueHandle,
+    Connection, Dispatch, DispatchError, QueueHandle,
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
@@ -120,9 +121,26 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     println!("cliente {} iniciado", spec.app_id);
     while state.running {
-        event_queue.blocking_dispatch(&mut state)?;
+        match event_queue.blocking_dispatch(&mut state) {
+            Ok(_) => {}
+            // O compositor fecha o socket ao encerrar uma sessão de teste;
+            // EPIPE aqui é o fim esperado, não uma falha do cliente.
+            Err(error) if is_expected_compositor_disconnect(&error) => {
+                println!("conexão Wayland fechada pelo compositor; cliente encerrado");
+                break;
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
     Ok(())
+}
+
+fn is_expected_compositor_disconnect(error: &DispatchError) -> bool {
+    matches!(
+        error,
+        DispatchError::Backend(WaylandError::Io(io_error))
+            if io_error.kind() == ErrorKind::BrokenPipe
+    )
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for State {
@@ -302,3 +320,15 @@ delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wl_buffer::WlBuffer);
 delegate_noop!(State: ignore wl_seat::WlSeat);
 delegate_noop!(State: ignore wl_pointer::WlPointer);
+
+#[cfg(test)]
+mod tests {
+    use super::is_expected_compositor_disconnect;
+    use wayland_client::{backend::WaylandError, DispatchError};
+
+    #[test]
+    fn broken_pipe_no_fim_do_compositor_e_encerramento_normal() {
+        let error = DispatchError::Backend(WaylandError::Io(std::io::Error::from_raw_os_error(32)));
+        assert!(is_expected_compositor_disconnect(&error));
+    }
+}

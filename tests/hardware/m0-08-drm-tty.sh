@@ -11,28 +11,40 @@ CLIENT="${FW_TESTCLIENT_BIN:-$ROOT/target/debug/fw-testclient}"
 mkdir -p "$EVIDENCE"
 chmod 0700 "$EVIDENCE"
 
+LOCAL_SHORTCUT_ONLY="${FW_DRM_LOCAL_SHORTCUT_ONLY:-0}"
 if [[ "${FW_DRM_TTY_TEST:-0}" != "1" ]]; then
   echo "SKIP: ensaio destrutivo de VT não solicitado; defina FW_DRM_TTY_TEST=1 em uma TTY livre."
-  echo "Também são obrigatórios FW_DRM_SSH_TARGET, FW_DRM_RESTORE_VT, Ctrl+Alt+Shift+Esc físico e watchdog."
+  echo "Também são obrigatórios FW_DRM_RESTORE_VT, Ctrl+Alt+Shift+Esc físico e watchdog."
   exit 77
 fi
-if [[ "${FW_DRM_TTY_SIMULATION:-0}" != "1" && "${FW_DRM_RESTORE_PROBE_ONLY:-0}" != "1" ]]; then
+if [[ "${FW_DRM_TTY_SIMULATION:-0}" != "1" \
+  && "${FW_DRM_RESTORE_PROBE_ONLY:-0}" != "1" \
+  && "$LOCAL_SHORTCUT_ONLY" != "1" ]]; then
   cat >&2 <<'EOF'
 O ensaio DRM/TTY completo continua bloqueado. Nenhum VT foi trocado.
-Use scripts/test-m0-08-tty.sh --restore-probe para executar somente a sonda
-de uma sessão com parada automática por SSH e validação da restauração KMS.
+Use scripts/test-m0-08-tty.sh --restore-probe (uma sessão, parada por SSH) ou
+--local-shortcut (uma sessão, sem SSH: atalho físico + watchdog).
 EOF
   exit 1
 fi
-if [[ -z "${FW_DRM_SSH_TARGET:-}" || -z "${FW_DRM_RESTORE_VT:-}" ]]; then
-  echo "FW_DRM_SSH_TARGET e FW_DRM_RESTORE_VT são obrigatórios antes de abrir DRM" >&2
+if [[ -z "${FW_DRM_RESTORE_VT:-}" ]]; then
+  echo "FW_DRM_RESTORE_VT é obrigatório antes de abrir DRM" >&2
   exit 1
 fi
-for command in ssh socat setsid chvt fgconsole; do
+if [[ "$LOCAL_SHORTCUT_ONLY" != "1" && -z "${FW_DRM_SSH_TARGET:-}" ]]; then
+  echo "FW_DRM_SSH_TARGET é obrigatório na sonda por SSH" >&2
+  exit 1
+fi
+for command in ssh socat setsid chvt fgconsole loginctl journalctl fuser lsof timeout awk mktemp comm; do
   command -v "$command" >/dev/null || { echo "dependência ausente: $command" >&2; exit 1; }
 done
 [[ -x "$BIN" && -x "$CLIENT" ]] || { echo "binários do compositor/cliente ausentes" >&2; exit 1; }
 TTY_DEVICE="$(tty 2>/dev/null || true)"
+# Apenas mocks locais: permite exercitar o runner sem VT física. Nunca usar
+# este opt-in em hardware; o modo completo continua exigindo revisão separada.
+if [[ "${FW_DRM_TTY_SIMULATION:-0}" == "1" && -n "${FW_DRM_FAKE_TTY_DEVICE:-}" ]]; then
+  TTY_DEVICE="$FW_DRM_FAKE_TTY_DEVICE"
+fi
 if [[ ! "$TTY_DEVICE" =~ ^/dev/tty[0-9]+$ ]]; then
   echo "execute este caso com stdin em uma TTY real e livre; stdin atual: ${TTY_DEVICE:-desconhecido}" >&2
   exit 1
@@ -49,24 +61,31 @@ ACTIVE_VT="$(fgconsole)"
   exit 1
 }
 
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5)
-SSH_TRANSPORT=nova_autenticação_não_interativa
-if [[ -n "${FW_DRM_SSH_CONTROL_PATH:-}" ]]; then
-  [[ -S "$FW_DRM_SSH_CONTROL_PATH" ]] || {
-    echo "o socket SSH informado em FW_DRM_SSH_CONTROL_PATH não existe" >&2
+if [[ "$LOCAL_SHORTCUT_ONLY" == "1" ]]; then
+  SSH=()
+  SSH_TRANSPORT='sem_ssh atalho_fisico_mais_watchdog'
+  echo "ssh_preflight=skip_mode=local_shortcut transport=$SSH_TRANSPORT" \
+    | tee "$EVIDENCE/ssh-preflight.txt"
+else
+  SSH=(ssh -o BatchMode=yes -o ConnectTimeout=5)
+  SSH_TRANSPORT=nova_autenticação_não_interativa
+  if [[ -n "${FW_DRM_SSH_CONTROL_PATH:-}" ]]; then
+    [[ -S "$FW_DRM_SSH_CONTROL_PATH" ]] || {
+      echo "o socket SSH informado em FW_DRM_SSH_CONTROL_PATH não existe" >&2
+      exit 1
+    }
+    SSH+=(-o ControlMaster=no -o "ControlPath=$FW_DRM_SSH_CONTROL_PATH")
+    SSH_TRANSPORT=conexão_persistente_reutilizada
+  fi
+  SSH+=("$FW_DRM_SSH_TARGET")
+  "${SSH[@]}" true
+  "${SSH[@]}" 'command -v socat >/dev/null'
+  if ! "${SSH[@]}" "test -d '$ROOT' && test -x '$BIN'"; then
+    echo "o destino SSH precisa alcançar ESTE mesmo host e o mesmo checkout/binários" >&2
     exit 1
-  }
-  SSH+=(-o ControlMaster=no -o "ControlPath=$FW_DRM_SSH_CONTROL_PATH")
-  SSH_TRANSPORT=conexão_persistente_reutilizada
+  fi
+  echo "ssh_preflight=ok same_host=ok transport=$SSH_TRANSPORT" | tee "$EVIDENCE/ssh-preflight.txt"
 fi
-SSH+=("$FW_DRM_SSH_TARGET")
-"${SSH[@]}" true
-"${SSH[@]}" 'command -v socat >/dev/null'
-if ! "${SSH[@]}" "test -d '$ROOT' && test -x '$BIN'"; then
-  echo "o destino SSH precisa alcançar ESTE mesmo host e o mesmo checkout/binários" >&2
-  exit 1
-fi
-echo "ssh_preflight=ok same_host=ok transport=$SSH_TRANSPORT" | tee "$EVIDENCE/ssh-preflight.txt"
 
 preflight_vt_restore() {
   if ! chvt "$RESTORE_VT"; then
@@ -95,13 +114,54 @@ preflight_vt_restore
 
 CURRENT_PID=''
 WATCHDOG_PID=''
+DIAGNOSTICS_PID=''
 CURRENT_CONTROL=''
+CONTROL_DIR="${FW_DRM_CONTROL_DIR:-}"
+CONTROL_DIR_CREATED=0
+if [[ -z "$CONTROL_DIR" ]]; then
+  for base in /tmp/opencode "${TMPDIR:-/tmp}" /tmp; do
+    if [[ -d "$base" && -w "$base" ]]; then
+      CONTROL_DIR="$(mktemp -d "$base/fw-m0-08-ctl.XXXXXXXX")" && {
+        CONTROL_DIR_CREATED=1
+        break
+      }
+    fi
+  done
+fi
+[[ -n "$CONTROL_DIR" && -d "$CONTROL_DIR" && -w "$CONTROL_DIR" ]] || {
+  echo "diretório curto para sockets de controle indisponível" >&2
+  exit 1
+}
+# SUN_LEN tem 108 bytes incluindo o NUL; nomes longos derrubam o compositor
+# antes de abrir DRM (foi o que aconteceu na sonda local de 2026-11-29).
+longest="$CONTROL_DIR/local-shortcut.sock"
+if (( ${#longest} > 107 )); then
+  echo "caminho do socket de controle longo demais (${#longest} bytes)" >&2
+  exit 1
+fi
 WATCHDOG_SECONDS="${FW_DRM_WATCHDOG_SECONDS:-10}"
 PROBE_VISIBLE_SECONDS="${FW_DRM_PROBE_VISIBLE_SECONDS:-3}"
+PROBE_MARGIN_SECONDS="${FW_DRM_PROBE_MARGIN_SECONDS:-2}"
+WATCHDOG_ARM_MARKER='primeiro quadro do cliente confirmado pelo compositor'
+[[ "$WATCHDOG_SECONDS" =~ ^[0-9]+$ ]] || {
+  echo "FW_DRM_WATCHDOG_SECONDS deve ser um inteiro positivo" >&2
+  exit 2
+}
 [[ "$PROBE_VISIBLE_SECONDS" =~ ^[0-9]+$ ]] || {
   echo "FW_DRM_PROBE_VISIBLE_SECONDS deve ser um inteiro não negativo" >&2
   exit 2
 }
+[[ "$PROBE_MARGIN_SECONDS" =~ ^[0-9]+$ ]] || {
+  echo "FW_DRM_PROBE_MARGIN_SECONDS deve ser um inteiro não negativo" >&2
+  exit 2
+}
+# O watchdog só começa a contar depois do frame do cliente. Mesmo assim ele
+# precisa ficar além da janela visível + parada por SSH: sobrepor os dois
+# caminhos invalida a evidência de "sem watchdog".
+if (( WATCHDOG_SECONDS <= PROBE_VISIBLE_SECONDS + PROBE_MARGIN_SECONDS )); then
+  echo "watchdog=${WATCHDOG_SECONDS}s não deixa margem para ${PROBE_VISIBLE_SECONDS}s visíveis + ${PROBE_MARGIN_SECONDS}s de parada SSH" >&2
+  exit 2
+fi
 
 activate_vt() {
   local vt="$1"
@@ -134,6 +194,80 @@ stop_watchdog() {
   fi
 }
 
+stop_diagnostics() {
+  if [[ -n "$DIAGNOSTICS_PID" ]]; then
+    kill -TERM -- "-$DIAGNOSTICS_PID" 2>/dev/null || true
+    wait "$DIAGNOSTICS_PID" 2>/dev/null || true
+    DIAGNOSTICS_PID=''
+  fi
+}
+
+gdm_session_ids() {
+  loginctl list-sessions --no-legend 2>/dev/null \
+    | awk '$3 == "Debian-gdm" || $5 == "greeter" { print $1 }' \
+    | sort
+}
+
+# A sonda local de 2026-11-29 só mostrou o GDM alguns segundos depois do
+# retorno ao desktop. Um `result.txt` imediato não teria detectado isso.
+observe_session_stability() {
+  local seconds="${FW_DRM_POST_OBSERVE_SECONDS:-10}"
+  local deadline=$((SECONDS + seconds))
+  while (( SECONDS < deadline )); do
+    local current new_ids
+    current="$(gdm_session_ids)"
+    new_ids="$(comm -13 \
+      <(printf '%s\n' "$GDM_SESSIONS_BEFORE") \
+      <(printf '%s\n' "$current") | sed '/^$/d')"
+    if [[ -n "$new_ids" ]]; then
+      printf 'session_stability=FAIL novas_sessoes_gdm=%s\n' \
+        "$(printf '%s' "$new_ids" | tr '\n' ',')" \
+        | tee -a "$EVIDENCE/progress.txt" >&2
+      return 1
+    fi
+    sleep 0.5
+  done
+  printf 'session_stability=ok observation_seconds=%s\n' "$seconds" \
+    | tee -a "$EVIDENCE/progress.txt"
+}
+
+# Coleta em paralelo, sem fingers crossing: VT, logind/sessões, donos de DRM,
+# fds do compositor e journal do sistema durante toda a janela do ensaio.
+start_diagnostics() {
+  local name="$1" pid="$2"
+  local log="$EVIDENCE/$name.diagnostics.log"
+  local started_at
+  started_at="$(date +%s)"
+  : > "$log"
+  setsid bash -c '
+    log="$1"; pid="$2"; started_at="$3"; marker="$4"
+    for sample in $(seq 0 60); do
+      {
+        printf "\n=== amostra %s (t+%ss) ===\n" "$sample" "$sample"
+        printf "fgconsole="; fgconsole 2>&1 || true
+        echo "--- libseat/sessões ---"
+        echo "LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-auto}"
+        loginctl list-sessions --no-legend 2>&1 || true
+        for session in $(loginctl list-sessions --no-legend 2>/dev/null | awk "{print \$1}"); do
+          loginctl show-session "$session" -p Active -p State -p TTY -p VTNr -p Type --no-pager 2>&1 || true
+        done
+        echo "--- proprietários de /dev/dri/card0 ---"
+        fuser -v /dev/dri/card0 2>&1 || true
+        echo "--- fds relevantes do compositor (pid=$pid) ---"
+        lsof -nP -p "$pid" 2>/dev/null | grep -E "card0|event[0-9]|seatd|wayland|dbus" || true
+        echo "--- journal do sistema (sem privileges especiais) ---"
+        journalctl -q --no-pager --since "@$started_at" -o short-iso 2>&1 \
+          | grep -E -i "$marker|logind|seatd|gdm|gnome-shell|drm|nvidia|vt|tty|libinput" \
+          | tail -n 80 || true
+      } >> "$log" 2>&1
+      sleep 0.2
+    done
+    echo "diagnostics_samples_finished=61" >> "$log"
+  ' _ "$log" "$pid" "$started_at" "$WATCHDOG_ARM_MARKER" &
+  DIAGNOSTICS_PID=$!
+  printf '%s_diagnostics_pid=%s\n' "$name" "$DIAGNOSTICS_PID" >> "$EVIDENCE/diagnostics.txt"
+}
+
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
@@ -148,6 +282,10 @@ cleanup() {
     CURRENT_PID=''
   fi
   stop_watchdog
+  stop_diagnostics
+  if [[ "$CONTROL_DIR_CREATED" == "1" ]]; then
+    rm -rf -- "$CONTROL_DIR" 2>/dev/null || true
+  fi
   restore_vt cleanup || status=1
   exit "$status"
 }
@@ -158,7 +296,22 @@ trap 'exit 143' TERM
 start_watchdog() {
   local pid="$1" control="$2" log="$3"
   setsid bash -c '
-    pid="$1"; control="$2"; timeout="$3"; log="$4"; restore_vt="$5"
+    pid="$1"; control="$2"; timeout="$3"; log="$4"; restore_vt="$5"; marker="$6"
+    # Cronômetro começa no frame real do cliente, não no spawn do compositor:
+    # assim a janela visível/ssh não pode ser engolida pelo watchdog.
+    armed=0
+    for _ in $(seq 1 400); do
+      if grep -a -q "$marker" "$log" 2>/dev/null; then
+        armed=1
+        break
+      fi
+      sleep 0.05
+    done
+    if [[ "$armed" == "1" ]]; then
+      echo "watchdog_armed_after_client_frame=1" >> "$log"
+    else
+      echo "watchdog_armed_without_client_frame=1" >> "$log"
+    fi
     sleep "$timeout"
     printf "watchdog disparado após %ss\n" "$timeout" >> "$log"
     if kill -0 "$pid" 2>/dev/null; then
@@ -180,16 +333,16 @@ start_watchdog() {
       echo "watchdog_restore_vt=FAIL" >> "$log"
       exit 1
     fi
-  ' _ "$pid" "$control" "$WATCHDOG_SECONDS" "$log" "$RESTORE_VT" &
+  ' _ "$pid" "$control" "$WATCHDOG_SECONDS" "$log" "$RESTORE_VT" "$WATCHDOG_ARM_MARKER" &
   WATCHDOG_PID=$!
-  echo "watchdog_pid=$WATCHDOG_PID timeout=$WATCHDOG_SECONDS" >> "$log"
+  echo "watchdog_pid=$WATCHDOG_PID timeout=$WATCHDOG_SECONDS arm=apos_frame_do_cliente" >> "$log"
 }
 
 start_case() {
   local name="$1"
   activate_vt "$TEST_VT" || { echo "não foi possível reativar o VT de teste" >&2; return 1; }
   sleep 1
-  CURRENT_CONTROL="$EVIDENCE/$name.sock"
+  CURRENT_CONTROL="$CONTROL_DIR/$name.sock"
   local log="$EVIDENCE/$name.log"
   rm -f "$CURRENT_CONTROL"
   : >"$log"
@@ -198,6 +351,7 @@ start_case() {
     --command "$CLIENT" --solid >>"$log" 2>&1 &
   CURRENT_PID=$!
   start_watchdog "$CURRENT_PID" "$CURRENT_CONTROL" "$log"
+  start_diagnostics "$name" "$CURRENT_PID"
 }
 
 client_frame_matches_vblank() {
@@ -269,6 +423,7 @@ wait_exit() {
   done
   [[ -n "$CASE_STATUS" ]] || { echo "compositor $name não encerrou nem pelo watchdog" >&2; return 1; }
   finish_watchdog "$log"
+  stop_diagnostics
   kill -TERM -- "-$CURRENT_PID" 2>/dev/null || true
   CURRENT_PID=''
   echo "${name}_exit_status=$CASE_STATUS" >> "$EVIDENCE/progress.txt"
@@ -325,10 +480,14 @@ run_ssh_case() {
   fi
 }
 
-printf 'tty=%s\ntest_vt=%s\nrestore_vt=%s\nssh_target=%s\n' \
-  "$TTY_DEVICE" "$TEST_VT" "$RESTORE_VT" "$FW_DRM_SSH_TARGET" > "$EVIDENCE/environment.txt"
+printf 'tty=%s\ntest_vt=%s\nrestore_vt=%s\nssh_target=%s\ncontrol_dir=%s\n' \
+  "$TTY_DEVICE" "$TEST_VT" "$RESTORE_VT" "${FW_DRM_SSH_TARGET:-}" "$CONTROL_DIR" \
+  > "$EVIDENCE/environment.txt"
 : > "$EVIDENCE/progress.txt"
 : > "$EVIDENCE/vt-restore.txt"
+: > "$EVIDENCE/diagnostics.txt"
+GDM_SESSIONS_BEFORE="$(gdm_session_ids)"
+printf 'gdm_sessions_before=%s\n' "${GDM_SESSIONS_BEFORE//$'\n'/,}" >> "$EVIDENCE/environment.txt"
 
 if [[ "${FW_DRM_RESTORE_PROBE_ONLY:-0}" == "1" ]]; then
   printf '\nSonda de restauração: UMA tela verde por %ss, depois parada automática por SSH.\n' "$PROBE_VISIBLE_SECONDS"
@@ -336,6 +495,7 @@ if [[ "${FW_DRM_RESTORE_PROBE_ONLY:-0}" == "1" ]]; then
   sleep 5
   run_ssh_case restore-probe "$PROBE_VISIBLE_SECONDS"
   restore_vt final
+  observe_session_stability || exit 1
   {
     echo "restore_probe=ok"
     echo "real_client=fw-testclient --solid"
@@ -344,7 +504,51 @@ if [[ "${FW_DRM_RESTORE_PROBE_ONLY:-0}" == "1" ]]; then
     echo "kms_restore=explicit_crtc_framebuffer_ok"
     echo "kms_restore_error=ausente"
     echo "vt_restore=ok"
-    echo "scope=sonda de uma sessão; não é o aceite completo M0-08"
+    echo "session_stability=ok"
+    echo "diagnostics=coletados_em_paralelo (fgconsole/logind/journal/fuser/lsof)"
+    echo "scope=sonda de uma sessão instrumentada; não é o aceite completo M0-08"
+  } | tee "$EVIDENCE/result.txt"
+  exit 0
+fi
+
+if [[ "$LOCAL_SHORTCUT_ONLY" == "1" ]]; then
+  printf '\nSonda local: UMA tela verde por %ss. Ao vê-la, pressione fisicamente\n' "$PROBE_VISIBLE_SECONDS"
+  printf 'Ctrl+Alt+Shift+Esc. Não troque de VT nem use o mouse. Se você não pressionar,\n'
+  printf 'o watchdog encerrará em %ss e restaurará o VT %s como contingência.\n' \
+    "$WATCHDOG_SECONDS" "$RESTORE_VT"
+  sleep 5
+  start_case local-shortcut
+  wait_ready local-shortcut
+  echo "local-shortcut_visible_seconds=$PROBE_VISIBLE_SECONDS" >> "$EVIDENCE/progress.txt"
+  sleep "$PROBE_VISIBLE_SECONDS"
+  if ! kill -0 "$CURRENT_PID" 2>/dev/null; then
+    echo "compositor encerrou durante a janela visível, antes do atalho" >&2
+    cat "$EVIDENCE/local-shortcut.log" >&2
+    exit 1
+  fi
+  wait_exit local-shortcut
+  if ! grep -q 'atalho de emergência Ctrl+Alt+Shift+Esc recebido' "$EVIDENCE/local-shortcut.log"; then
+    echo "a sonda local não comprovou a saída pelo atalho físico" >&2
+    exit 1
+  fi
+  if grep -Eq 'watchdog disparado|encerramento remoto solicitado' "$EVIDENCE/local-shortcut.log"; then
+    echo "a sonda local terminou pelo watchdog/remoto, não pelo atalho" >&2
+    exit 1
+  fi
+  restore_vt final
+  observe_session_stability || exit 1
+  {
+    echo "local_shortcut_probe=ok"
+    echo "real_client=fw-testclient --solid"
+    echo "client_frame_matching_vblank=observado"
+    echo "emergency_shortcut=ok"
+    echo "ssh_remote_stop=nao_executado_modo_local"
+    echo "kms_restore=explicit_crtc_framebuffer_ok"
+    echo "kms_restore_error=ausente"
+    echo "vt_restore=ok"
+    echo "session_stability=ok"
+    echo "diagnostics=coletados_em_paralelo (fgconsole/logind/journal/fuser/lsof)"
+    echo "scope=sonda de uma sessão instrumentada; não é o aceite completo M0-08"
   } | tee "$EVIDENCE/result.txt"
   exit 0
 fi
@@ -382,6 +586,10 @@ if ! grep -q 'watchdog disparado' "$EVIDENCE/watchdog.log"; then
   echo "a terceira sessão encerrou antes do watchdog; troca manual de VT ou perda de DRM invalida este caso" >&2
   exit 1
 fi
+if ! grep -q 'watchdog_armed_after_client_frame=1' "$EVIDENCE/watchdog.log"; then
+  echo "o watchdog não foi armado após o frame real do cliente" >&2
+  exit 1
+fi
 if ! grep -q 'encerramento remoto solicitado pelo socket de controle' "$EVIDENCE/watchdog.log"; then
   echo "o watchdog disparou, mas o compositor não confirmou a parada pelo socket" >&2
   exit 1
@@ -392,6 +600,7 @@ if ! grep -q 'watchdog_restore_vt=ok' "$EVIDENCE/watchdog.log"; then
 fi
 
 restore_vt final
+observe_session_stability || exit 1
 {
   echo "drm_tty=ok"
   echo "real_client=fw-testclient --solid"
@@ -400,5 +609,7 @@ restore_vt final
   echo "ssh_remote_stop=ok_sem_watchdog"
   echo "watchdog=disparo_e_restauração_comprovados"
   echo "vt_restore=ok"
+  echo "session_stability=ok"
+  echo "diagnostics=coletados_em_paralelo (fgconsole/logind/journal/fuser/lsof)"
   echo "scope=um dispositivo/conector/output; sem hotplug ou multi-output"
 } | tee "$EVIDENCE/result.txt"
