@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-03
+- `fw-shell-host` produtivo: compositor abre um segundo socket Wayland reservado e identifica o plano do shell por `ClientState.privileged`, não por `app_id`; supervisor com timer de 100 ms e backoff curto reinicia o host automaticamente. Host carrega bundle local via `fw://` (esquema secure/local, rejeita `..`, CSP `default-src 'none'`), expõe ponte JS `fw` que envia `ShellMessage::Command` pelo `fw-ipc` v1.
+- Evidência real `target/m1-03/shell-host4/`: `privileged_socket=ok`, `fw_bundle=ok`, `restart_ms=544`, `client_survived=ok`. Após `kill -9` do host, novo PID apareceu e o cliente `dev.fast_wayland.TestSolid` continuou vivo. Referência GPL consultada para padrão de identificação/backoff, sem código copiado.
+- `FW_LEGACY_SHELL_APP_ID=1` mantém os spikes M0-05/06/07/10 com `app_id`; é compatibilidade transitória, não fronteira de segurança. Fora do escopo: múltiplos outputs, snapshot/patch completos no JS (M1-04), backoff longo (M8-02). `scripts/check.sh` verde; STATUS regenerado; próxima M1-04.
+
 ### 2026-11-29 · @opencode · done M1-02
 - `fw-ipc` v1: mensagens `snapshot/patch/command/event/holes/ack` com serde e derivação `ts-rs` (pin 11.0.1); 26 testes Rust, incluindo roundtrip de todas as famílias e rejeição de mensagens desconhecidas. Gerador `generate_types` escreve `packages/core/src/generated/ipc.d.ts`; `scripts/check.sh` agora roda `--check` e falha se o arquivo divergir (testado com divergência temporária).
 - Decisões: `u64` do fio vira `number` no TS para casar com `WindowState`; enum `Event` usa tag `event` porque `kind` já é campo do evento de grab; referência GPL consultada apenas para o padrão de validação por `type`, sem código copiado.
