@@ -2,6 +2,12 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · auditoria de estado (master / M1-10)
+- **Conteúdo correto:** master contém M1-10 e M1-09; STATUS 21/84 com M1-11 disponível; `target/m1-10/win11final/result.txt` e `docs/COMPAT.md` trazem as evidências. A ordem M1-10 → M1-09 segue a diretriz registrada anteriormente.
+- **Processo em desvio:** o reflog mostra `master` preso em `ae74219` (contrato inicial) até o fast-forward único de `b920047` às 16:05; as branches `task/*` nasceram em cadeia umas das outras, e não de um master atualizado — exatamente o que a regra nova em `AGENTS.md` (`cc0353e`, 16:11) proíbe. Decisão: **não reescrever histórico**; branches antigas ficam como auditoria e a base em master + merge ff-only após `done:` vale daqui em diante.
+- Corrigido o fechamento incompleto dos commits `done:` (que só tocavam ROADMAP/STATUS): `status: done` em `tasks/M1-07.md`, `tasks/M1-08.md`, `tasks/M1-10.md` e `tasks/M0-08.md`. Neste último o aceite passou a `[x]`, ligado à evidência real da M1-09 (`target/m0-08-tty/20261129T184519Z-402789/`), que fecha retrospectivamente o spike sem alterar a contagem do STATUS.
+- `scripts/status.py` passou a validar o `status:` do frontmatter de cada `tasks/<ID>.md` contra o box do ROADMAP (tarefas sem arquivo são ignoradas); novos casos em `scripts/tests/status_test.py` cobrem divergência, campo ausente e ausência de arquivo. `scripts/check.sh` verde: 30 testes Python, Rust/clippy/tipos gerados e `pnpm -r typecheck/test` incluindo north-star e win11.
+
 ### 2026-11-29 · @opencode · done M1-09
 - Ensaio final do usuário `target/m0-08-tty/20261129T184519Z-402789/`: `result.txt` completo, `emergency_shortcut=ok`, `ssh_remote_stop=ok_sem_watchdog`, `watchdog=disparo_e_restauração_comprovados`, `ssh_scanout_events=2` (dois CRTCs apresentando), `session_stability=ok`, `vt_restore=ok origin=final`. A 3ª sessão magenta removeu a ambiguidade visual entre a transição entre sessões e o retorno final.
 - Entregue: `.desktop` + target systemd, libseat logind, dois outputs com scanout simultâneo via `DrmOutputManager`, atalho sem SAK, SSH, watchdog, restauração KMS/VT e hotplug reconciliador com posições memorizadas. `scripts/check.sh`, 28 simulações e 17 testes Rust verdes.

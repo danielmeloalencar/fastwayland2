@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Valida o ROADMAP e gera o STATUS; `--check` também detecta STATUS desatualizado."""
+"""Valida o ROADMAP, o frontmatter das tasks e gera o STATUS; `--check` também detecta STATUS desatualizado."""
 
 import collections
 import datetime
@@ -10,7 +10,46 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ROADMAP = ROOT / "docs/ROADMAP.md"
 STATUS = ROOT / "docs/STATUS.md"
+TASKS = ROOT / "tasks"
 PATTERN = re.compile(r"^- \[([^\]]*)\] (\S+) · (.+?) · deps: (.+?) · aceite: (.+)$")
+STATE_TO_STATUS = {"done": "done", "blocked": "blocked", "doing": "doing", "todo": "todo"}
+
+
+def read_task_status(path):
+    """Lê `status:` do frontmatter de tasks/<ID>.md; None se ausente."""
+    in_frontmatter = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip() == "---":
+            if in_frontmatter:
+                break
+            in_frontmatter = True
+            continue
+        if in_frontmatter:
+            match = re.match(r"^status:\s*(\w+)", line)
+            if match:
+                return match.group(1)
+    return None
+
+
+def check_task_statuses(tasks, root=TASKS):
+    """Falha quando o frontmatter de uma task diverge do box correspondente do ROADMAP."""
+    errors = []
+    for task in tasks:
+        path = root / f"{task['id']}.md"
+        if not path.is_file():
+            continue
+        expected = STATE_TO_STATUS.get(task["st"])
+        if expected is None:
+            continue
+        actual = read_task_status(path)
+        if actual is None:
+            errors.append(f"tasks/{task['id']}.md: campo status ausente no frontmatter")
+        elif actual != expected:
+            errors.append(
+                f"tasks/{task['id']}.md: status={actual} diverge do ROADMAP "
+                f"[{task['box'].strip()}] (esperado {expected})"
+            )
+    return errors
 
 
 def read_tasks():
@@ -41,6 +80,7 @@ def read_tasks():
         for dependency in task["deps"]:
             if dependency not in ids:
                 errors.append(f"{task['id']}: dependência inexistente {dependency}")
+    errors.extend(check_task_statuses(tasks))
     return tasks, sorted(set(errors))
 
 

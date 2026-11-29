@@ -34,6 +34,41 @@ class StatusTest(unittest.TestCase):
         finally:
             STATUS_MODULE.STATUS = original_path
 
+    def test_frontmatter_status_matches_roadmap_in_this_repository(self):
+        tasks, errors = STATUS_MODULE.read_tasks()
+        self.assertEqual(errors, [])
+        self.assertEqual(STATUS_MODULE.check_task_statuses(tasks), [])
+
+    def test_frontmatter_status_detects_divergence_and_ignores_missing_files(self):
+        tasks = [
+            dict(id="X-01", st="done", box="x"),
+            dict(id="X-02", st="done", box="x"),
+            dict(id="X-03", st="blocked", box="!"),
+            dict(id="X-04", st="todo", box=""),
+            dict(id="X-05", st="doing", box="~ @teste 2026-11-29"),
+        ]
+        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as directory:
+            root = pathlib.Path(directory)
+
+            def write(task_id, status=None):
+                field = "" if status is None else f"status: {status}\n"
+                (root / f"{task_id}.md").write_text(
+                    f"---\nid: {task_id}\n{field}---\n", encoding="utf-8"
+                )
+
+            write("X-01", "doing")   # diverge de [x]
+            write("X-02", "done")    # consistente
+            write("X-03", "done")    # diverge de [!]
+            write("X-05")            # campo status ausente
+            # X-04 não tem arquivo: sem erro.
+            errors = STATUS_MODULE.check_task_statuses(tasks, root)
+
+        self.assertEqual(errors, [
+            "tasks/X-01.md: status=doing diverge do ROADMAP [x] (esperado done)",
+            "tasks/X-03.md: status=done diverge do ROADMAP [!] (esperado blocked)",
+            "tasks/X-05.md: campo status ausente no frontmatter",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
