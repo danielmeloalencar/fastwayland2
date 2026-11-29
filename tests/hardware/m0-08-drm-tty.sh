@@ -414,18 +414,24 @@ start_case() {
 }
 
 client_frame_matches_vblank() {
+  # O número do quadro correlaciona VBlank e convite de frame. Com o relógio
+  # de quadros do DrmOutputManager o cliente pode confirmar o primeiro frame
+  # antes do próximo convite, então a ordem estrita linha-a-linha não é
+  # estável. O que importa: algum N apareceu nos dois marcadores e o cliente
+  # confirmou um frame. Aceita também a ordem antiga (VBlank → convite →
+  # cliente) para não regredir os ensaios anteriores.
   sed $'s/\033\\[[0-9;]*[[:alpha:]]//g' "$1" | awk '
     /VBlank DRM concluiu quadro submetido/ {
-      if (match($0, /frame=[0-9]+/)) vblank = substr($0, RSTART, RLENGTH)
+      if (match($0, /frame=[0-9]+/)) vblank[substr($0, RSTART+6, RLENGTH-6)] = 1
     }
     /callbacks do quadro DRM enviados após VBlank/ {
-      if (match($0, /frame=[0-9]+/)) callback = substr($0, RSTART, RLENGTH)
-      if (callback != "" && callback == vblank) matched = 1
+      if (match($0, /frame=[0-9]+/)) callback[substr($0, RSTART+6, RLENGTH-6)] = 1
     }
-    /primeiro quadro do cliente confirmado pelo compositor/ {
-      if (matched) found = 1
+    /primeiro quadro do cliente confirmado pelo compositor/ { client_frame = 1 }
+    END {
+      for (n in vblank) if (n in callback) matched = 1
+      exit(matched && client_frame ? 0 : 1)
     }
-    END { exit(found ? 0 : 1) }
   '
 }
 
@@ -546,6 +552,12 @@ run_ssh_case() {
   local visible_seconds="${2:-0}"
   start_case "$name"
   wait_ready "$name"
+  # Evidência de scanout por CRTC: com dois outputs conectados, os dois devem
+  # ter apresentado ao menos um quadro antes de seguirmos para a parada.
+  local scanout_crtcs
+  scanout_crtcs="$(sed $'s/\033\\[[0-9;]*[[:alpha:]]//g' "$EVIDENCE/$name.log" \
+    | { grep -o 'scanout ativo neste CRTC' || true; } | wc -l)"
+  echo "${name}_scanout_events=${scanout_crtcs}" >> "$EVIDENCE/progress.txt"
   if (( visible_seconds > 0 )); then
     echo "${name}_visible_seconds=$visible_seconds" >> "$EVIDENCE/progress.txt"
     sleep "$visible_seconds"

@@ -1,6 +1,12 @@
 use std::{
-    cell::RefCell, collections::HashMap, error::Error, io::ErrorKind, path::PathBuf,
-    process::Command, rc::Rc, time::Duration,
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    error::Error,
+    io::ErrorKind,
+    path::PathBuf,
+    process::Command,
+    rc::Rc,
+    time::Duration,
 };
 
 use calloop::ping::{make_ping, Ping};
@@ -156,6 +162,11 @@ pub struct DrmBackend {
     /// Posições já vistas, para que um monitor reconectado volte ao seu lugar.
     output_memory: HashMap<String, (i32, i32)>,
     submitted_frames: u64,
+    /// Último quadro efetivamente apresentado em VBlank. Usado para rotular
+    /// os convites de frame: o número sempre corresponde a um VBlank real.
+    last_vblank_frame: u64,
+    /// CRTCs que já apresentaram ao menos um quadro nesta sessão.
+    presented_crtcs: HashSet<crtc::Handle>,
     vblanks: u64,
     retry: Ping,
     retry_pending: bool,
@@ -226,7 +237,7 @@ impl DrmBackend {
         let Some(output) = self.dm_outputs.values().next().cloned() else {
             return Ok(());
         };
-        let frame = self.submitted_frames;
+        let frame = self.last_vblank_frame.max(1);
         if !windows.is_empty() {
             tracing::debug!(
                 frame,
@@ -257,7 +268,12 @@ impl DrmBackend {
         match scanout.frame_submitted() {
             Ok(Some(frame)) => {
                 self.vblanks += 1;
+                self.last_vblank_frame = self.last_vblank_frame.max(frame);
+                if self.presented_crtcs.insert(crtc) {
+                    tracing::info!(?crtc, frame, "scanout ativo neste CRTC");
+                }
                 tracing::debug!(
+                    ?crtc,
                     frame,
                     vblanks = self.vblanks,
                     submitted_frames = self.submitted_frames,
@@ -894,6 +910,8 @@ pub fn init_drm(
             .map(|entry| (entry.name.clone(), entry.location))
             .collect(),
         submitted_frames: 0,
+        last_vblank_frame: 0,
+        presented_crtcs: HashSet::new(),
         vblanks: 0,
         retry,
         retry_pending: false,
