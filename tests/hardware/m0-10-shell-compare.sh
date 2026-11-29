@@ -62,6 +62,7 @@ EOF
 chmod +x "$LAUNCHER"
 
 setsid env FW_EVIDENCE_DIR="$EVIDENCE/b" FW_SHELL_HOST_BIN="$SHELL_HOST" \
+  FW_LEGACY_SHELL_APP_ID=1 \
   RUST_LOG=fw_compositor=warn,fw_shell_host=info,smithay=warn \
   "$COMPOSITOR" --control-socket "$CONTROL" --command "$LAUNCHER" \
   > "$EVIDENCE/b/compositor.log" 2>&1 &

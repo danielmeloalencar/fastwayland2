@@ -43,6 +43,7 @@ setsid env \
   FW_EVIDENCE_DIR="$EVIDENCE" \
   FW_TESTCLIENT_BIN="$CLIENT" \
   FW_SHELL_HOST_BIN="$SHELL_HOST" \
+  FW_LEGACY_SHELL_APP_ID=1 \
   FW_COMPOSITOR_CAPTURE="$EVIDENCE/frame.ppm" \
   FW_COMPOSITOR_CAPTURE_FRAME=360 \
   RUST_LOG=fw_compositor=debug,fw_shell_host=debug,smithay=warn \
