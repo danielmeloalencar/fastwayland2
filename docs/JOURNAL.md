@@ -2,6 +2,12 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · M1-12 bloqueada; arquitetura substituída pela ADR-007
+- Novos diagnósticos descartaram as hipóteses de redraw/damage: winit redesenha continuamente e a idade de buffer `0` força repaint completo. A sessão `target/m1-10/visual-20261129T201903Z/` comprovou grabs e snapshots durante o gesto, mas o usuário continuou observando corte por moldura traseira e lentidão. Kate chega corretamente como `decorations=server`; a surface WebKit indivisível continua sendo o limite.
+- Um teste temporário confirmou erro de coordenadas no `clip-path` do adapter React. Embora a correção local tenha passado no teste unitário, o usuário decidiu interromper essa linha após nova lentidão visual: ela não resolve o custo/acoplamento do modelo.
+- **Decisão de arquitetura:** ADR-007 substitui ADR-004. Fundo fica abaixo; clientes e molduras SSD associadas entram na z-order do compositor; somente overlays sobem acima de todos. Regiões WebKit terão ids estáveis e o grab moverá cliente+moldura com o último buffer, sem repaint global. Processo separado do host e contrato north-star permanecem.
+- M1-13 criada para a migração e adicionada como dependência do Gate G1. M1-12 está `[!]`/`blocked`, sem falso aceite; a sessão visual foi encerrada e o patch experimental de clipping não será promovido.
+
 ### 2026-11-29 · @opencode · M1-12 em andamento (pendente visual)
 - A inspeção visual da M1-10 revelou seis defeitos reais no shell: tela de bloqueio sempre montada, região de input vazia no bundle, layers sem posicionamento, ponte `fw.send` ausente no bundle, papel de parede opaco cobrindo os clientes e seleção de texto no DOM. Todos foram corrigidos no SDK/host (não no exemplo) e confirmados: as 3 janelas aparecem, a taskbar fica na base e o input funciona.
 - Permanece um defeito: ao arrastar uma janela sobre outra, o recorte de oclusão fica defasado e só se corrige com uma repintura após ~10 s. Tentativas registradas em `tasks/M1-12.md` (snapshot ao vivo no grab, depois com throttle de 16 ms), ambas sem sucesso na repetição do usuário.

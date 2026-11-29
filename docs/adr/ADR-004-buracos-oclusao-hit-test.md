@@ -1,8 +1,10 @@
 # ADR-004 — Buracos, recorte de oclusão e hit-test
 
-- Status: aceito — mecanismo validado no spike e congelado no Gate G0 (M0-11); produção na M1-05
+- Status: **superseded pela ADR-007** (2026-11-29) — mecanismo validado apenas para a cena estática M0-06; produção antiga na M1-05; migração na M1-13
 - Data: 2026-11-28
-- Tarefas: M0-06, M1-05
+- Tarefas: M0-06, M1-05, M1-12 (diagnóstico), M1-13 (substituição)
+
+> A decisão abaixo é preservada como registro histórico. O arrasto de janelas sobrepostas na M1-12 mostrou recortes defasados e lentidão que não foram resolvidos por snapshots mais frequentes ou repaint do WebKit. A oclusão normal de janelas passa a pertencer ao compositor; o clipping DOM deixa de ser o modelo padrão.
 
 ## Contexto
 O plano WebKit fica acima das superfícies Wayland, mas contém buracos transparentes para os clientes e molduras DOM para SSD. Sem recorte, uma moldura inferior poderia cobrir a superfície de uma janela superior. O ponteiro também precisa atravessar os buracos, respeitar o z-order e parar nas regiões interativas do shell/overlay.

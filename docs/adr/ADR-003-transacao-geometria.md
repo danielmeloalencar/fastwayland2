@@ -1,8 +1,10 @@
 # ADR-003 — Transação de geometria entre DOM e superfície
 
-- Status: aceito — mecanismo validado no spike e congelado no Gate G0 (M0-11); integração produtiva na M1-02/M1-05
+- Status: aceito com alteração posterior pela ADR-007 — transações JS preservadas; grabs nativos passam a mover cliente+moldura sem aguardar commit do shell (M1-13)
 - Data: 2026-11-28
-- Tarefas: M0-07, M1-02, M1-05, M0-11
+- Tarefas: M0-07, M1-02, M1-05, M0-11, M1-13
+
+> A decisão e as medições abaixo são históricas. O item 4 (recolocar toda a surface do shell no topo) e a espera de commit durante grab nativo são substituídos pela composição por regiões da ADR-007. `setGeometry → ack` continua disponível para mudanças de política/aparência iniciadas pelo JS.
 
 ## Contexto
 

@@ -62,14 +62,14 @@ interface Output {
 | `Outputs` | fornece o `Output` da página atual (`useOutput`); filhos renderizados uma vez por página |
 | `Desktop` | plano do fundo. Props: `onDropFiles(files: string[])`, `onContextMenu(e)` |
 | `WindowLayer` | `layout?`, `decoration?: Component`, `workspace?`, `filter?`. Com `scale ≠ 1` entra em **modo mirror**: janelas do workspace escaladas dentro da caixa pai, sem decoração, com `interactive={false}`; nesse modo `layout` e `decoration` podem ser omitidos |
-| `Window.Frame` | moldura do servidor. Props: `className`, `radius`, `shadow: "none"|"sm"|"md"|"lg"|string`, `enter`/`exit: {scale?,opacity?,duration}`. **Aplica sozinho o recorte de oclusão** |
-| `Window.Surface` | buraco onde o compositor encaixa o cliente |
+| `Window.Frame` | moldura do servidor. Props: `className`, `radius`, `shadow: "none"|"sm"|"md"|"lg"|string`, `enter`/`exit: {scale?,opacity?,duration}`. Publica uma região associada ao cliente; a oclusão é resolvida pela z-order do compositor (ADR-007) |
+| `Window.Surface` | área transparente associada ao cliente; o compositor posiciona a surface nessa geometria |
 | `Window.Preview` | buraco `mirror` ao vivo da janela (`window: id`), preenche a caixa em modo `contain`; aceita `className` e demais props de `HTMLAttributes<HTMLDivElement>` |
 | `TitleBar` | inicia mover ao arrastar; duplo clique = `toggleMaximize`; clique direito = `showMenu`; props `onDoubleClick`, `onContextMenu` sobrescrevem |
 | `WindowIcon`, `WindowTitle` | ícone e título da janela do contexto |
 | `WindowButton` | `action: "minimize"|"maximize"|"restore"|"fullscreen"|"close"`; executa a ação por padrão |
 | `ResizeHandles` | `thickness`; bordas/cantos que chamam `startResize` |
-| `Layer` | região do plano do shell. `position: "bottom"|"top"|"left"|"right"|"fill"|"center"|"overlay"`, `exclusiveZone?: number`, `keyboard?: "none"|"on-demand"|"exclusive"`, `passthrough?: boolean`. Captura ponteiro só nas caixas dos descendentes interativos; filhos podem transbordar |
+| `Layer` | região overlay do shell, acima das janelas. `position: "bottom"|"top"|"left"|"right"|"fill"|"center"|"overlay"`, `exclusiveZone?: number`, `keyboard?: "none"|"on-demand"|"exclusive"`, `passthrough?: boolean`. Captura ponteiro só nas caixas dos descendentes interativos; filhos podem transbordar |
 | `Overlay` | camada modal cobrindo o output: captura ponteiro, `Esc`/clique fora ⇒ `onDismiss`, teclado exclusivo enquanto montado. Props: `onDismiss`, `dim?: boolean` |
 | `Lock` | filhos renderizados **no plano de lock** (ext-session-lock) só enquanto a sessão está travada |
 | `Widget` | elemento posicionável/arrastável: `position`, `onMove` |
@@ -118,9 +118,9 @@ interface BackdropProps extends HTMLAttributes<HTMLDivElement> {
 function cx(...values: Array<string | false | null | undefined>): string;
 ```
 
-### 3.2 Utilitários de baixo nível — oclusão e hit-test
+### 3.2 Utilitários de baixo nível — regiões e hit-test
 
-Estes utilitários puros, disponíveis em `@fast-wayland/core` e reexportados por `fw-mock`, são o mecanismo usado por `Window.Frame` e pelos adapters para recortar molduras e resolver input. Eles não mudam as props dos componentes nem exigem uso direto pelos desktops.
+Estes utilitários puros, disponíveis em `@fast-wayland/core` e reexportados por `fw-mock`, servem previews, mirrors e casos especiais de recorte/hit-test. Eles não mudam as props dos componentes nem exigem uso direto pelos desktops. **Desde a ADR-007 não são mais o mecanismo normal de oclusão de `Window.Frame`/`Desktop`:** o compositor resolve janelas e molduras pela z-order e recorta as regiões publicadas pelo adapter.
 
 ```ts
 interface HitTestTarget {
@@ -152,7 +152,7 @@ class GeometryTransactionQueue {
 }
 ```
 
-`request` apenas registra a geometria pendente. `acknowledge` confirma que o DOM foi atualizado; `commitShell` devolve e remove somente as transações confirmadas, em ordem crescente de serial. Assim, nenhuma posição se torna visível antes do par DOM+ack e do commit do plano do shell. Seriais devem ser inteiros positivos únicos; ack desconhecido é ignorado e retorna `false`.
+`request` apenas registra a geometria pendente. `acknowledge` confirma que o DOM foi atualizado; `commitShell` devolve e remove somente as transações confirmadas, em ordem crescente de serial. Assim, uma mudança iniciada pelo JS não se torna visível antes do par DOM+ack e do commit da região do shell. Seriais devem ser inteiros positivos únicos; ack desconhecido é ignorado e retorna `false`. Grabs nativos seguem a ADR-007: o compositor move cliente e moldura associada na mesma atualização, sem aguardar esse ciclo.
 
 ## 4. Hooks — janelas, workspaces, outputs
 ```ts

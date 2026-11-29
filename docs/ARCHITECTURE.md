@@ -26,16 +26,19 @@ clientes Wayland (GNOME, Qt, …) → xdg-shell;  clientes X11 → XWayland (com
 - Pacotes trixie para WebKitGTK 6.0 / WPE: **verificar** (`apt-cache policy`) em M0-03.
 - 1 página por output. `useState` é **por output**; `usePersistedState` (disco + todas as páginas) e `useSharedState` (memória + todas as páginas) compartilham. Atalhos globais são entregues à página do **output focado**.
 
-## 3. Composição: buracos (holes) + recorte de oclusão 🔬
+## 3. Composição: regiões do shell e oclusão no compositor (ADR-007)
 Ordem por output, de baixo para cima:
-1. Fundo e *backdrop effects* (blur) pedidos pelo shell.
-2. **Superfícies de clientes** (z-order do compositor) + holes `mirror` (cópias escaladas para previews/overview).
-3. **Plano do shell** (textura WebKit com alpha). `<Window.Surface/>` é um buraco transparente.
+1. **Fundo do shell:** regiões de `<Desktop>`, wallpaper e widgets de fundo, recortadas do buffer WebKit.
+2. **Superfícies de clientes e molduras SSD associadas**, na z-order do compositor. Uma janela superior cobre naturalmente clientes e molduras inferiores.
+3. **Overlays do shell:** regiões de `<Layer>`, taskbar, menus, painéis e notificações acima das janelas.
 4. Popups xdg, ícones de DnD.
 5. Plano de **lock** (ext-session-lock; só ele é visível quando travado) e cursor.
 
-Problema: com o shell acima das superfícies, a moldura da janela B (abaixo) cobriria a superfície de A (acima). **Solução padrão:** o SDK gera, em cada `Window.Frame`, um recorte (`clip-path`) subtraindo o retângulo **opaco** (moldura+buraco, sem sombra) das janelas acima. Sombras ficam intactas; o empilhamento do DOM resolve sombra de A sobre B. Para janelas CSD o retângulo opaco é a `geometry` (sem sombras do cliente); limitação conhecida: sombra CSD de A pode ficar sob a moldura SSD de B (registrar em COMPAT; tarefa de refino).
-Fullscreen opaco: shell do output oculto ⇒ scanout direto. Critérios: M0-06.
+O `fw-shell-host` continua separado e mantém uma página por output (ADR-001), mas sua surface não é mais um plano indivisível acima dos clientes. O SDK publica regiões `background|frame|overlay`, com ids estáveis, retângulos, associação opcional a uma janela e política de input. O compositor recorta o buffer WebKit em elementos independentes e exclui molduras/overlays do fundo para evitar duplicação. A aparência e a política continuam no JS; o Rust apenas compõe e aplica a z-order.
+
+**Oclusão não usa mais `clip-path` no caminho normal de `<Desktop>`/`<Window.Frame>`.** `<Window.Surface/>` continua declarando a área do cliente, agora associada ao elemento do compositor. Durante um grab nativo, cliente e moldura se movem atomicamente com o último buffer disponível; o movimento não espera repaint global do WebKit. Mirrors de previews/overview continuam elementos explícitos do compositor. Fullscreen opaco: shell do output oculto ⇒ scanout direto.
+
+A ADR-004 e seu recorte DOM ficam como evidência histórica da cena estática M0-06, substituídos pela ADR-007 após os defeitos de arrasto da M1-12. Implementação da migração: M1-13.
 
 ## 4. Decoração: SSD e CSD (crítico para GNOME/Qt) 🔬
 Cada janela tem `decorations: "server" | "client" | "none"`, decidido por negociação + política (`defineDesktop({ decorations })`: `"auto"` respeita o cliente, `"server"`/`"client"` expressam preferência, honrada só se o cliente suportar).
@@ -62,11 +65,11 @@ Validação: M0-09 (matriz CSD/SSD com GTK4/libadwaita, GTK3, Qt6 e Chromium em 
 
 ## 5. Input 🔬
 - **Teclado:** `useKeybind` registra no compositor (interceptado antes de qualquer cliente; suporta `Super` sozinho na soltura, faixas `1..9`, bloqueio quando travado). Foco de teclado: cliente da janela focada, ou o host quando um Overlay/Layer `keyboard="exclusive"|"on-demand"` pede.
-- **Ponteiro:** o SDK reporta a lista ordenada de regiões de buraco visíveis (descontadas oclusões por regiões que capturam: `Layer`/`Overlay`/`Widget` medem só os descendentes interativos). Dentro de buraco ⇒ cliente; fora ⇒ host. `set_input_region` do plano atualizado atomicamente com o commit sempre que possível.
+- **Ponteiro:** o SDK publica as regiões visuais e suas políticas de input. O compositor testa na mesma ordem da ADR-007: overlays (`Layer`/`Overlay`/`Widget` medem só os descendentes interativos), clientes/molduras na z-order e fundo por último. Regiões transparentes ou `passthrough` não capturam; o destino recebe coordenadas na origem correta.
 - **Grabs:** `startMove/startResize` ou pedidos do cliente ⇒ eventos `grab` (`start/move/end/cancel`) com ponteiro em coords do output.
 
 ## 6. Sincronia de geometria (ADR-003 🔬)
-Moldura (DOM, 1–2 frames de latência) e superfície (compositor) devem mover juntas. **Transação:** JS envia `setGeometry(id, rect, serial)`; compositor guarda como pendente; JS aplica no DOM e, em `requestAnimationFrame`, envia `ack(serial)`; o compositor aplica no **próximo commit do plano do shell** após o ack. Custo típico: ~2 frames no arrasto, sem desalinhamento; a latência observada e seus limites estão no ADR-003. Otimização futura: *sprite proxy*. Aceite: M0-07.
+Moldura (DOM) e superfície (compositor) devem mover juntas. **Transação iniciada pelo JS:** JS envia `setGeometry(id, rect, serial)`; compositor guarda como pendente; JS aplica no DOM e, em `requestAnimationFrame`, envia `ack(serial)`; o compositor aplica no **próximo commit da região do shell** após o ack. **Grab nativo (ADR-007):** o compositor move cliente e moldura associada na mesma atualização, com o último buffer disponível, sem esperar commit do WebKit. A latência histórica e seus limites estão no ADR-003; a nova implementação precisa medir novamente a latência ponta a ponta na M1-13.
 
 ## 7. IPC e estado (`fw-ipc`)
 - Canal: socket Unix `SOCK_SEQPACKET` privado compositor↔host; host↔JS via `WebKitUserContentManager` e `evaluate_javascript`.
@@ -96,7 +99,7 @@ Ocioso ~0% CPU (sem dano, sem repaint). Arrasto: ≤ 3 frames de latência. Host
 ## 13. Riscos
 | ID | Risco | Mitigação | Situação após M0 |
 |---|---|---|---|
-| R1 | Dessincronia moldura×superfície | transação+ack (§6) | validado em M0-07 (187 quadros, 120 transações); produção em M1-02/M1-05 |
+| R1 | Dessincronia moldura×superfície | transação+ack para JS; cliente+moldura atômicos em grabs nativos (§6, ADR-007) | modelo antigo falhou no arrasto real M1-12; migração obrigatória na M1-13 antes do Gate G1 |
 | R2 | Alpha/input-region no WebKitGTK/GTK4 | host separado (ADR-001 B) | validado em M0-05 (blend por pixel e `set_input_region`); plano A arquivado após M0-10 |
 | R3 | Blur de fundo só existe no compositor | `<Backdrop>` + efeito Rust | aberto; M2-10 |
 | R4 | Popups de clientes sobre o shell | plano de popups (§3) | aberto; M2-05 |
@@ -110,9 +113,9 @@ Ocioso ~0% CPU (sem dano, sem repaint). Arrasto: ≤ 3 frames de latência. Host
 - **Processos (ADR-001):** shell em `fw-shell-host` separado por output; o compositor não linka GTK/WebKit. WPE em processo medido em M0-10 e arquivado: economia de ~21% de RSS não compensa acoplar o motor ao compositor, sem ganho de latência.
 - **Backends/sessão (ADR-002):** winit no dev/CI; DRM via libseat/logind na sessão real, com Super+Shift+E, watchdog e restauração explícita de KMS. `auto`/seatd e hotplug/multi-output seguem fora do escopo validado.
 - **Geometria (ADR-003):** transação `setGeometry → ack → commit do shell`; fila equivalente no core/mock.
-- **Oclusão/input (ADR-004):** subtração sequencial de retângulos opacos + `clip-path(evenodd)` e hit-test top-first.
+- **Oclusão/input (ADR-004, histórico):** subtração sequencial de retângulos opacos + `clip-path(evenodd)` foi validada na cena estática M0-06. **Revisão em M1-12 (ADR-007):** o modelo fica substituído por regiões independentes do shell e oclusão na z-order do compositor; a migração M1-13 é pré-requisito do Gate G1.
 - **Decoração (ADR-005):** `auto` respeita o cliente; uma resposta de decoração por `new_decoration`; configure inicial em `new_toplevel`; `geometry`/insets e estados `tiled`/`maximized` no configure.
 - **Fora do congelamento:** implementação de produção das capacidades acima (M1-01..M1-09), protocolos das ondas 1/2, serviços, XWayland e win11. O que M0 não cobriu — DRM multi-output, latência ponta a ponta, crash do host, HiDPI, X11, IME, blur — continua como trabalho explícito no ROADMAP, não como dívida escondida.
 
 ## 15. Glossário
-**Plano do shell**: superfície única do host por output. **Buraco/hole**: região transparente onde o compositor mostra uma superfície. **Mirror hole**: cópia escalada de janela. **SSD/CSD**: decoração no servidor/cliente. **Grab**: operação interativa de mover/redimensionar. **Output**: monitor.
+**Surface do shell**: buffer único do host por output, recortado pelo compositor em regiões independentes (ADR-007). **Região de fundo/moldura/overlay**: parte do buffer posicionada no plano correspondente, com id estável e política de input. **Buraco/hole (modelo legado)**: região transparente usada pela ADR-004; `<Window.Surface>` agora declara a área associada ao cliente. **Mirror hole**: cópia escalada de janela. **SSD/CSD**: decoração no servidor/cliente. **Grab**: operação interativa de mover/redimensionar. **Output**: monitor.

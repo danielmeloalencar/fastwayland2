@@ -31,7 +31,7 @@ O traço bruto de quadros de A (`frames.txt`) foi removido por um bug de cleanup
 
 ## Decisão provisória
 1. Manter a hipótese B como arquitetura de referência: `fw-shell-host` separado; o compositor continua sem dependência de GTK/WebKit.
-2. Renderizar o shell como plano superior com alpha e aplicar as regiões de input declaradas pelo cliente. Novos toplevels não podem cobrir o plano do shell.
+2. Renderizar o shell como plano superior com alpha e aplicar as regiões de input declaradas pelo cliente. Novos toplevels não podem cobrir o plano do shell. **Alteração posterior (ADR-007):** o processo separado é mantido, mas a surface é recortada em regiões de fundo, molduras e overlays; somente overlays ficam acima de todos os clientes.
 3. Carregar somente HTML local com CSP sem rede neste spike. O esquema `fw://`, a ponte JS e o reinício automático pertencem à M1-03.
 4. **Decisão (M0-10): manter B.** A economia média de ~21% de RSS não compensa linkar WebKit ao compositor: o requisito de que um crash da UI não derrube a sessão (ARCHITECTURE §1.4) é mais forte que a economia de memória, e a medição não mostrou ganho de latência — p95 foi 17 ms nas duas, com A ainda sem integrar buffers ao compositor. A vira plano de contingência documentado se B falhar em M0-10/M1-03; o protótipo `fw-wpe-spike` fica no repositório como referência mensurável, sem entrar no caminho de produção. O congelamento formal ocorre no Gate G0 (M0-11).
 
