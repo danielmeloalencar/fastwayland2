@@ -3,13 +3,12 @@
 Atualizado: 2026-11-29  ·  Feito: 21/86
 
 ## Próximas tarefas disponíveis (deps satisfeitas)
-- **M1-13** · Composição por regiões do shell: fundo, clientes+molduras e overlays; oclusão no compositor (ADR-007) [C][S][E]
 - **M2-10** · `<Backdrop>`: blur (dual-Kawase), raio, tint no compositor [C][S]
 - **M2-11** · `Window.Preview` e `WindowLayer scale` (mirror holes) [C][S]
 - **M7-06** · CI: build, testes, lint, tipos gerados, conformance, empacotamento [C][S]
 
 ## Em andamento
-- nada
+- M1-13 · Composição por regiões do shell: fundo, clientes+molduras e overlays; oclusão no compositor (ADR-007) [C][S][E] `~ @opencode 2026-11-29`
 
 ## Bloqueadas
 - M1-12 · Correções de UI do shell: lock, região de input e posicionamento das layers [C][S][E]
