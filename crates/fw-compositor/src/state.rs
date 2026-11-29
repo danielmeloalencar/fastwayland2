@@ -1,5 +1,6 @@
 use std::{error::Error, ffi::OsString, sync::Arc};
 
+use fw_ipc::GeometryRect;
 use smithay::{
     desktop::{PopupManager, Space, Window, WindowSurfaceType},
     input::{Seat, SeatState},
@@ -37,6 +38,8 @@ pub struct Compositor {
     pub shell_surface: Option<WlSurface>,
     /// Último toplevel mapeado, usado apenas pela instrumentação do spike M0-09.
     pub spike_last_mapped: Option<WlSurface>,
+    /// Buracos declarados pelo shell via IPC; o ponteiro atravessa essas áreas.
+    pub shell_holes: Vec<GeometryRect>,
     pub geometry: GeometryTransactions,
     pub loop_signal: LoopSignal,
     pub compositor_state: CompositorState,
@@ -95,6 +98,7 @@ impl Compositor {
             space: Space::default(),
             shell_surface: None,
             spike_last_mapped: None,
+            shell_holes: Vec::new(),
             geometry: GeometryTransactions::from_env(),
             loop_signal,
             compositor_state,
@@ -192,13 +196,35 @@ impl Compositor {
         &self,
         position: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        self.space
-            .element_under(position)
-            .and_then(|(window, location)| {
-                window
-                    .surface_under(position - location.to_f64(), WindowSurfaceType::ALL)
-                    .map(|(surface, point)| (surface, (point + location).to_f64()))
-            })
+        let in_hole = self.shell_holes.iter().any(|hole| {
+            position.x >= f64::from(hole.x)
+                && position.x < f64::from(hole.x + hole.width)
+                && position.y >= f64::from(hole.y)
+                && position.y < f64::from(hole.y + hole.height)
+        });
+        // Dentro de um buraco o ponteiro atravessa o plano do shell e chega
+        // ao cliente logo abaixo (ADR-004).
+        for window in self.space.elements().rev() {
+            let Some(toplevel) = window.toplevel() else {
+                continue;
+            };
+            if in_hole && self.shell_surface.as_ref() == Some(toplevel.wl_surface()) {
+                continue;
+            }
+            let Some(location) = self
+                .space
+                .element_geometry(window)
+                .map(|geometry| geometry.loc)
+            else {
+                continue;
+            };
+            if let Some((surface, point)) =
+                window.surface_under(position - location.to_f64(), WindowSurfaceType::ALL)
+            {
+                return Some((surface, (point + location).to_f64()));
+            }
+        }
+        None
     }
 }
 

@@ -310,8 +310,12 @@ fn build_window(
                 return;
             }
         };
-        if !matches!(message, fw_ipc::messages::ShellMessage::Command { .. }) {
-            tracing::warn!("ponte fw: apenas comandos são aceitos do JS");
+        if !matches!(
+            message,
+            fw_ipc::messages::ShellMessage::Command { .. }
+                | fw_ipc::messages::ShellMessage::Holes(_)
+        ) {
+            tracing::warn!("ponte fw: apenas comandos e buracos são aceitos do JS");
             return;
         }
         let packet = match fw_ipc::messages::encode(&message) {

@@ -111,9 +111,32 @@ let state: DesktopState = {
 
 const listeners = new Set<() => void>();
 const commandHandlers = new Set<(command: Command) => void>();
+let nextSerial = 1;
+
+interface FwBridge {
+  send(message: unknown): void;
+}
+
+function bridge(): FwBridge | null {
+  const candidate = (globalThis as { fw?: FwBridge }).fw;
+  return candidate && typeof candidate.send === "function" ? candidate : null;
+}
+
+/** Publica os buracos do plano do shell para o compositor (ADR-004). */
+export function publishHoles(): void {
+  const channel = bridge();
+  if (!channel) return;
+  channel.send({
+    type: "holes",
+    output_id: state.outputs[0]?.id ?? "output-0",
+    regions: state.windows.map((window) => window.geometry),
+    mirror: [],
+  });
+}
 
 function notify(): void {
   for (const listener of listeners) listener();
+  publishHoles();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -205,6 +228,22 @@ function makeWindow(partial: Partial<WindowState> & Pick<WindowState, "id" | "ap
       windows: state.windows.map((entry) => entry.id === id ? { ...entry, outputId: output } : entry),
     }),
     setGeometry: (rect, options) => {
+      const channel = bridge();
+      const serial = nextSerial++;
+      if (channel) {
+        channel.send({
+          type: "command",
+          id: serial,
+          command: { type: "setGeometry", serial, window: id, rect },
+        });
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => channel.send({
+            type: "command",
+            id: serial,
+            command: { type: "ack", serial },
+          }));
+        }
+      }
       dispatch({ type: "setGeometry", window: id, rect });
       if (options?.tiled) {
         setMockState({

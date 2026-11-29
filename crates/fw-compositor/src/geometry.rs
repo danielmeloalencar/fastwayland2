@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, error::Error, path::PathBuf, time::Instant};
 
-use fw_ipc::{GeometryRect, SeqpacketListener, ShellCommand};
+use fw_ipc::{
+    messages::{Command, ShellMessage},
+    GeometryRect, SeqpacketListener, ShellCommand,
+};
 use smithay::{
     desktop::Window,
     reexports::{
@@ -107,25 +110,31 @@ impl Compositor {
                         Generic::new(stream, Interest::READ, Mode::Level),
                         |_, stream, data| {
                             loop {
-                            match stream.recv() {
-                                Ok(Some(packet)) => match fw_ipc::decode_command(&packet) {
-                                    Ok(command) => data.state.handle_geometry_command(command),
-                                    Err(error) => {
-                                        tracing::warn!(%error, "pacote IPC de geometria inválido")
+                                match stream.recv() {
+                                    Ok(Some(packet)) => {
+                                        if let Ok(message) = fw_ipc::messages::decode(&packet) {
+                                            data.state.handle_shell_message(message);
+                                        } else if let Ok(command) = fw_ipc::decode_command(&packet)
+                                        {
+                                            data.state.handle_geometry_command(command);
+                                        } else {
+                                            tracing::warn!("pacote IPC de geometria inválido");
+                                        }
                                     }
-                                },
-                                Ok(None) => {
-                                    tracing::info!("IPC de geometria desconectado");
-                                    return Ok(PostAction::Remove);
+                                    Ok(None) => {
+                                        tracing::info!("IPC de geometria desconectado");
+                                        return Ok(PostAction::Remove);
+                                    }
+                                    Err(error)
+                                        if error.kind() == std::io::ErrorKind::WouldBlock =>
+                                    {
+                                        break;
+                                    }
+                                    Err(error) => {
+                                        tracing::warn!(%error, "falha ao ler IPC de geometria");
+                                        return Ok(PostAction::Remove);
+                                    }
                                 }
-                                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                                    break;
-                                }
-                                Err(error) => {
-                                    tracing::warn!(%error, "falha ao ler IPC de geometria");
-                                    return Ok(PostAction::Remove);
-                                }
-                            }
                             }
                             Ok(PostAction::Continue)
                         },
@@ -156,6 +165,52 @@ impl Compositor {
                 rect,
             } => self.geometry.insert(serial, window, rect),
             ShellCommand::Ack { serial } => self.geometry.acknowledge(serial),
+        }
+    }
+
+    /// Protocolo de produção (fw-ipc v1). O legado de spike continua aceito
+    /// para M0-06/M0-07 não regredirem.
+    fn handle_shell_message(&mut self, message: ShellMessage) {
+        match message {
+            ShellMessage::Command {
+                command:
+                    Command::SetGeometry {
+                        serial,
+                        window,
+                        rect,
+                    },
+                ..
+            } => self.geometry.insert(
+                serial,
+                window,
+                GeometryRect {
+                    x: rect.x as i32,
+                    y: rect.y as i32,
+                    width: rect.width as i32,
+                    height: rect.height as i32,
+                },
+            ),
+            ShellMessage::Command {
+                command: Command::Ack { serial },
+                ..
+            } => self.geometry.acknowledge(serial),
+            ShellMessage::Holes(holes) => {
+                self.shell_holes = holes
+                    .regions
+                    .into_iter()
+                    .map(|rect| GeometryRect {
+                        x: rect.x as i32,
+                        y: rect.y as i32,
+                        width: rect.width as i32,
+                        height: rect.height as i32,
+                    })
+                    .collect();
+                tracing::info!(
+                    regions = self.shell_holes.len(),
+                    "buracos do shell atualizados"
+                );
+            }
+            _ => tracing::debug!("mensagem de IPC sem efeito na geometria"),
         }
     }
 
