@@ -161,6 +161,10 @@ impl ClientDragGrab {
             }
         }
         data.raise_shell();
+        // O shell recorta o papel de parede e publica os buracos a partir do
+        // snapshot. Sem reenviá-lo durante o movimento, o DOM fica com a
+        // geometria antiga até o fim do grab (recorte "fantasma").
+        data.send_snapshot();
     }
 }
 
