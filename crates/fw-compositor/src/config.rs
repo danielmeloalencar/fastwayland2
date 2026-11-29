@@ -15,6 +15,15 @@ pub enum BackendChoice {
     Drm,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum DecorationPolicy {
+    #[default]
+    Auto,
+    Server,
+    Client,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 pub struct KeyboardRepeat {
     pub delay: u16,
@@ -36,6 +45,7 @@ pub struct Config {
     pub backend: BackendChoice,
     pub seat_name: String,
     pub keyboard_repeat: KeyboardRepeat,
+    pub decorations: DecorationPolicy,
     pub control_socket: Option<PathBuf>,
 }
 
@@ -45,6 +55,7 @@ impl Default for Config {
             backend: BackendChoice::Winit,
             seat_name: "fast-wayland".into(),
             keyboard_repeat: KeyboardRepeat::default(),
+            decorations: DecorationPolicy::Auto,
             control_socket: None,
         }
     }
@@ -140,6 +151,7 @@ mod tests {
             }
         );
         assert!(config.control_socket.is_none());
+        assert_eq!(config.decorations, DecorationPolicy::Auto);
     }
 
     #[test]
@@ -151,6 +163,9 @@ mod tests {
         assert_eq!(config.backend, BackendChoice::Drm);
         assert_eq!(config.seat_name, "seat0");
         assert!(Config::from_json(r#"{"surprise":1}"#).is_err());
+        let server = Config::from_json(r#"{"decorations":"server"}"#)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(server.decorations, DecorationPolicy::Server);
     }
 
     #[test]

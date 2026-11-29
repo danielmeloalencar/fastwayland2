@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
     process,
     rc::Rc,
+    sync::Arc,
+    time::Duration,
 };
 
 use fw_ipc::{GeometryRect, Seqpacket, ShellCommand};
@@ -245,7 +247,7 @@ fn build_window(
             match Seqpacket::connect(PathBuf::from(path)) {
                 Ok(stream) => {
                     tracing::info!("shell conectado ao IPC de geometria");
-                    Some(stream)
+                    Some(Arc::new(stream))
                 }
                 Err(error) => {
                     tracing::error!(%error, "falha ao conectar ao IPC de geometria");
@@ -253,6 +255,9 @@ fn build_window(
                 }
             }
         });
+    // Leitura dos snapshots do compositor no próprio main loop do GLib:
+    // o socket é não bloqueante, então uma checagem periódica basta.
+    let snapshot_stream = ipc.clone();
     let content_manager = UserContentManager::new();
     if !content_manager.register_script_message_handler("fwIpc", None) {
         tracing::error!("não foi possível registrar o canal JS do shell");
@@ -337,6 +342,33 @@ fn build_window(
     let web_view = WebView::builder()
         .user_content_manager(&content_manager)
         .build();
+    let bridge_view = web_view.clone();
+    if let Some(stream) = snapshot_stream {
+        glib::timeout_add_local(Duration::from_millis(50), move || {
+            match stream.recv() {
+                Ok(Some(packet)) => {
+                    let json = String::from_utf8_lossy(&packet).into_owned();
+                    let script =
+                        format!("if (window.fw && window.fw.receive) window.fw.receive({json});");
+                    bridge_view.evaluate_javascript(
+                        &script,
+                        None,
+                        None,
+                        gio::Cancellable::NONE,
+                        |result| {
+                            if let Err(error) = result {
+                                tracing::warn!(%error, "falha ao entregar snapshot ao JS");
+                            }
+                        },
+                    );
+                }
+                Ok(None) => tracing::info!("IPC de snapshot encerrado pelo compositor"),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => tracing::warn!(%error, "falha ao ler snapshot do compositor"),
+            }
+            glib::ControlFlow::Continue
+        });
+    }
     web_view.set_background_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.0));
     web_view.set_hexpand(true);
     web_view.set_vexpand(true);
@@ -386,6 +418,7 @@ fn build_window(
         let Some(title) = view.title() else {
             return;
         };
+        tracing::info!(%title, "título da página do shell");
         let Some(rest) = title.strip_prefix("fw-metrics ") else {
             return;
         };

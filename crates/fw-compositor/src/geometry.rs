@@ -1,7 +1,11 @@
-use std::{collections::BTreeMap, error::Error, path::PathBuf, time::Instant};
+use std::{collections::BTreeMap, error::Error, path::PathBuf, sync::Arc, time::Instant};
 
 use fw_ipc::{
-    messages::{Command, ShellMessage},
+    messages::{
+        Capabilities, Command, Constraints, DecorationMode as WireDecoration, Insets,
+        OutputSnapshot, SessionSnapshot, ShellMessage, Snapshot, Tiled, WindowKind, WindowSnapshot,
+        IPC_VERSION,
+    },
     GeometryRect, SeqpacketListener, ShellCommand,
 };
 use smithay::{
@@ -103,9 +107,12 @@ impl Compositor {
         let loop_handle = event_loop.handle();
         event_loop.handle().insert_source(
             Generic::new(listener, Interest::READ, Mode::Level),
-            move |_, listener, _data| match listener.accept() {
+            move |_, listener, data| match listener.accept() {
                 Ok(stream) => {
                     tracing::info!("shell conectado ao IPC de geometria");
+                    let stream = Arc::new(stream);
+                    data.state.ipc_clients.push(Arc::clone(&stream));
+                    data.state.send_snapshot();
                     let result = loop_handle.insert_source(
                         Generic::new(stream, Interest::READ, Mode::Level),
                         |_, stream, data| {
@@ -282,6 +289,159 @@ impl Compositor {
             );
             self.loop_signal.stop();
         }
+    }
+}
+
+impl Compositor {
+    /// Publica o estado das janelas (incluindo `decorations`) para o host e,
+    /// por ele, para o store do SDK.
+    pub fn send_snapshot(&self) {
+        if self.ipc_clients.is_empty() {
+            return;
+        }
+        let windows: Vec<WindowSnapshot> = self
+            .space
+            .elements()
+            .filter_map(|window| {
+                let toplevel = window.toplevel()?;
+                let surface = toplevel.wl_surface();
+                if self.shell_surface.as_ref() == Some(surface) {
+                    return None;
+                }
+                let (app_id, title) = with_states(surface, |states| {
+                    states
+                        .data_map
+                        .get::<XdgToplevelSurfaceData>()
+                        .and_then(|data| data.lock().ok())
+                        .map(|data| (data.app_id.clone(), data.title.clone()))
+                })?;
+                let decoration = self
+                    .surface_decorations
+                    .get(&surface.id().to_string())
+                    .copied();
+                let geometry = self.space.element_geometry(window)?;
+                // Cliente que não negocia desenha a própria moldura.
+                let decorations = decoration.unwrap_or(WireDecoration::Client);
+                Some(WindowSnapshot {
+                    id: surface.id().to_string(),
+                    app_id: app_id.unwrap_or_default(),
+                    title: title.unwrap_or_default(),
+                    icon: String::new(),
+                    pid: 0,
+                    kind: WindowKind::Toplevel,
+                    parent_id: None,
+                    modal: false,
+                    workspace_id: "ws-1".into(),
+                    output_id: "output-0".into(),
+                    geometry: fw_ipc::messages::Rect {
+                        x: f64::from(geometry.loc.x),
+                        y: f64::from(geometry.loc.y),
+                        width: f64::from(geometry.size.w),
+                        height: f64::from(geometry.size.h),
+                    },
+                    buffer_insets: Insets {
+                        top: 0.0,
+                        right: 0.0,
+                        bottom: 0.0,
+                        left: 0.0,
+                    },
+                    restore_geometry: None,
+                    constraints: Constraints {
+                        min_width: 0.0,
+                        min_height: 0.0,
+                        max_width: None,
+                        max_height: None,
+                    },
+                    focused: false,
+                    minimized: false,
+                    maximized: false,
+                    fullscreen: false,
+                    floating: true,
+                    urgent: false,
+                    always_on_top: false,
+                    tiled: Tiled {
+                        left: false,
+                        right: false,
+                        top: false,
+                        bottom: false,
+                    },
+                    decorations,
+                    capabilities: Capabilities {
+                        minimize: true,
+                        maximize: true,
+                        fullscreen: true,
+                        window_menu: true,
+                    },
+                })
+            })
+            .collect();
+        let work_area = self
+            .space
+            .outputs()
+            .next()
+            .and_then(|output| output.current_mode())
+            .map(|mode| fw_ipc::messages::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(mode.size.w),
+                height: f64::from(mode.size.h),
+            })
+            .unwrap_or(fw_ipc::messages::Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1280.0,
+                height: 800.0,
+            });
+        let snapshot = ShellMessage::Snapshot(Snapshot {
+            version: IPC_VERSION,
+            output_id: "output-0".into(),
+            work_area,
+            windows,
+            workspaces: vec![],
+            outputs: self
+                .space
+                .outputs()
+                .map(|output| {
+                    let name = output.name();
+                    let mode = output.current_mode();
+                    OutputSnapshot {
+                        id: name.clone(),
+                        name,
+                        x: 0,
+                        y: 0,
+                        width: mode.map(|mode| mode.size.w).unwrap_or(1280),
+                        height: mode.map(|mode| mode.size.h).unwrap_or(800),
+                        scale: 1.0,
+                        focused: true,
+                        primary: true,
+                    }
+                })
+                .collect(),
+            session: SessionSnapshot {
+                locked: false,
+                user: String::new(),
+                idle: false,
+            },
+        });
+        let Ok(packet) = fw_ipc::messages::encode(&snapshot) else {
+            return;
+        };
+        for client in &self.ipc_clients {
+            if let Err(error) = client.send(&packet) {
+                tracing::warn!(%error, "falha ao enviar snapshot ao host");
+            }
+        }
+        tracing::debug!(
+            windows = snapshot_windows(&snapshot),
+            "snapshot enviado ao host"
+        );
+    }
+}
+
+fn snapshot_windows(message: &ShellMessage) -> usize {
+    match message {
+        ShellMessage::Snapshot(snapshot) => snapshot.windows.len(),
+        _ => 0,
     }
 }
 

@@ -1,4 +1,4 @@
-use std::{error::Error, ffi::OsString, sync::Arc};
+use std::{collections::HashMap, error::Error, ffi::OsString, sync::Arc};
 
 use fw_ipc::GeometryRect;
 use smithay::{
@@ -27,7 +27,11 @@ use smithay::{
     },
 };
 
-use crate::{config::Config, geometry::GeometryTransactions, CalloopData};
+use crate::{
+    config::{Config, DecorationPolicy},
+    geometry::GeometryTransactions,
+    CalloopData,
+};
 
 pub struct Compositor {
     pub start_time: std::time::Instant,
@@ -40,6 +44,12 @@ pub struct Compositor {
     pub spike_last_mapped: Option<WlSurface>,
     /// Buracos declarados pelo shell via IPC; o ponteiro atravessa essas áreas.
     pub shell_holes: Vec<GeometryRect>,
+    pub decoration_policy: DecorationPolicy,
+    /// Conexões IPC ativas para envio de snapshot/patch ao host.
+    pub ipc_clients: Vec<Arc<fw_ipc::Seqpacket>>,
+    /// Último modo negociado por superfície (o protocolo KDE chama unset_mode
+    /// e o Smithay limpa o campo antes do snapshot).
+    pub surface_decorations: HashMap<String, fw_ipc::messages::DecorationMode>,
     pub geometry: GeometryTransactions,
     pub loop_signal: LoopSignal,
     pub compositor_state: CompositorState,
@@ -67,15 +77,11 @@ impl Compositor {
         let display_handle = display.handle();
         let compositor_state = CompositorState::new::<Self>(&display_handle);
         let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
-        let spike_visibility =
-            |_: &smithay::reexports::wayland_server::Client| crate::spike::enabled();
-        let xdg_decoration_state =
-            XdgDecorationState::new_with_filter::<Self, _>(&display_handle, spike_visibility);
-        let kde_decoration_state = KdeDecorationState::new_with_filter::<Self, _>(
-            &display_handle,
-            KdeDefaultMode::Server,
-            spike_visibility,
-        );
+        // Decoração é capacidade de produção desde M1-06; M0-09 só introduziu
+        // a instrumentação, não a existência dos globals.
+        let xdg_decoration_state = XdgDecorationState::new::<Self>(&display_handle);
+        let kde_decoration_state =
+            KdeDecorationState::new::<Self>(&display_handle, KdeDefaultMode::Client);
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
         let mut seat_state = SeatState::new();
@@ -99,6 +105,9 @@ impl Compositor {
             shell_surface: None,
             spike_last_mapped: None,
             shell_holes: Vec::new(),
+            decoration_policy: config.decorations,
+            ipc_clients: Vec::new(),
+            surface_decorations: HashMap::new(),
             geometry: GeometryTransactions::from_env(),
             loop_signal,
             compositor_state,

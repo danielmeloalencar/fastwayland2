@@ -117,6 +117,7 @@ impl XdgShellHandler for Compositor {
             keyboard.set_focus(self, Some(wl_surface), SERIAL_COUNTER.next_serial());
         }
         self.raise_shell();
+        self.send_snapshot();
     }
 
     fn app_id_changed(&mut self, surface: ToplevelSurface) {
@@ -137,7 +138,9 @@ impl XdgShellHandler for Compositor {
                 self.space.map_element(window, (0, 0), false);
             }
             tracing::info!("plano do shell privilegiado reconhecido");
-        } else {
+        }
+        self.send_snapshot();
+        if !self.is_privileged_surface(surface.wl_surface()) {
             let scene_location = match app_id.as_deref() {
                 Some("dev.fast_wayland.TestA") => Some((120, 140)),
                 Some("dev.fast_wayland.TestB") => Some((320, 240)),
@@ -282,42 +285,75 @@ impl XdgShellHandler for Compositor {
 
 delegate_xdg_shell!(Compositor);
 
-impl XdgDecorationHandler for Compositor {
-    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
-        tracing::info!(
-            app_id = ?app_id_of(&toplevel),
-            surface = ?toplevel.wl_surface().id(),
-            "spike: zxdg_toplevel_decoration criado"
-        );
-        answer_decoration(&toplevel, DecorationMode::ServerSide);
-    }
-
-    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
-        tracing::info!(
-            app_id = ?app_id_of(&toplevel),
-            ?mode,
-            "spike: cliente pediu modo de decoração"
-        );
-        answer_decoration(&toplevel, DecorationMode::ServerSide);
-    }
-
-    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
-        tracing::info!(app_id = ?app_id_of(&toplevel), "spike: cliente unset_mode");
-        answer_decoration(&toplevel, DecorationMode::ServerSide);
+impl Compositor {
+    /// `auto` honra o pedido do cliente; sem pedido assume CSD. `server` e
+    /// `client` são preferências expressas pela política do desktop.
+    fn decoration_mode(&self, requested: Option<DecorationMode>) -> DecorationMode {
+        use crate::config::DecorationPolicy as P;
+        match self.decoration_policy {
+            P::Auto => requested.unwrap_or(DecorationMode::ClientSide),
+            P::Server => DecorationMode::ServerSide,
+            P::Client => DecorationMode::ClientSide,
+        }
     }
 }
 
-fn answer_decoration(toplevel: &ToplevelSurface, mode: DecorationMode) {
-    toplevel.with_pending_state(|state| {
-        state.decoration_mode = Some(mode);
-    });
-    toplevel.send_configure();
-    tracing::info!(
-        app_id = ?app_id_of(toplevel),
-        surface = ?toplevel.wl_surface().id(),
-        ?mode,
-        "spike: configure de decoração enviado"
-    );
+impl XdgDecorationHandler for Compositor {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        // Clientes que negociam xdg-decoration e não pedem modo (Qt) recebem
+        // SSD; quem pede ClientSide (Chromium) é atendido em request_mode.
+        let mode = match self.decoration_policy {
+            crate::config::DecorationPolicy::Auto => DecorationMode::ServerSide,
+            _ => self.decoration_mode(None),
+        };
+        tracing::info!(
+            app_id = ?app_id_of(&toplevel),
+            surface = ?toplevel.wl_surface().id(),
+            ?mode,
+            "zxdg_toplevel_decoration criado"
+        );
+        self.answer_decoration(&toplevel, mode);
+        self.send_snapshot();
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, requested: DecorationMode) {
+        let mode = self.decoration_mode(Some(requested));
+        tracing::info!(
+            app_id = ?app_id_of(&toplevel),
+            ?requested,
+            ?mode,
+            "cliente pediu modo de decoração"
+        );
+        self.answer_decoration(&toplevel, mode);
+        self.send_snapshot();
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        // O Qt libera o objeto de decoração após o configure inicial. Responder
+        // de novo com o default trocaria SSD por CSD; mantemos o modo negociado.
+        tracing::info!(app_id = ?app_id_of(&toplevel), "cliente unset_mode (modo mantido)");
+    }
+}
+
+impl Compositor {
+    fn answer_decoration(&mut self, toplevel: &ToplevelSurface, mode: DecorationMode) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(mode);
+        });
+        let surface = toplevel.wl_surface().id().to_string();
+        let wire = match mode {
+            DecorationMode::ServerSide => fw_ipc::messages::DecorationMode::Server,
+            _ => fw_ipc::messages::DecorationMode::Client,
+        };
+        self.surface_decorations.insert(surface.clone(), wire);
+        toplevel.send_configure();
+        tracing::info!(
+            app_id = ?app_id_of(toplevel),
+            surface = %surface,
+            ?mode,
+            "configure de decoração enviado"
+        );
+    }
 }
 
 impl KdeDecorationHandler for Compositor {
@@ -331,9 +367,11 @@ impl KdeDecorationHandler for Compositor {
         tracing::info!(
             app_id = ?app_id_of_surface(surface),
             surface = ?surface.id(),
-            "spike: org_kde_kwin_server_decoration criado"
+            "org_kde_kwin_server_decoration criado"
         );
-        answer_kde_decoration(decoration);
+        let mode = self.decoration_mode(None);
+        self.answer_kde_decoration(surface, decoration, mode);
+        self.send_snapshot();
     }
 
     fn request_mode(
@@ -354,8 +392,24 @@ impl KdeDecorationHandler for Compositor {
     }
 }
 
-fn answer_kde_decoration(decoration: &OrgKdeKwinServerDecoration) {
-    decoration.mode(KdeMode::Server);
+impl Compositor {
+    fn answer_kde_decoration(
+        &mut self,
+        surface: &WlSurface,
+        decoration: &OrgKdeKwinServerDecoration,
+        mode: DecorationMode,
+    ) {
+        let wire = match mode {
+            DecorationMode::ServerSide => fw_ipc::messages::DecorationMode::Server,
+            _ => fw_ipc::messages::DecorationMode::Client,
+        };
+        self.surface_decorations
+            .insert(surface.id().to_string(), wire);
+        decoration.mode(match mode {
+            DecorationMode::ServerSide => KdeMode::Server,
+            _ => KdeMode::Client,
+        });
+    }
 }
 
 pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: &WlSurface) {

@@ -161,6 +161,56 @@ function dispatch(command: Command): void {
   }
 }
 
+export interface WireWindow {
+  id: string;
+  appId: string;
+  title?: string;
+  icon?: string;
+  pid?: number;
+  geometry: Rect;
+  decorations?: "server" | "client" | "none";
+  maximized?: boolean;
+  fullscreen?: boolean;
+  focused?: boolean;
+}
+
+export interface WireSnapshot {
+  type: "snapshot";
+  windows?: WireWindow[];
+  outputId?: string;
+  workArea?: Rect;
+}
+
+/** Aplica um snapshot do compositor ao store (ponte fw.receive). */
+export function applySnapshot(snapshot: WireSnapshot): void {
+  if (snapshot.type !== "snapshot") return;
+  const windows = (snapshot.windows ?? []).map((window) => makeWindow({
+    id: window.id,
+    appId: window.appId,
+    title: window.title ?? window.appId,
+    icon: window.icon ?? "",
+    pid: window.pid ?? 0,
+    geometry: window.geometry,
+    decorations: window.decorations ?? "client",
+    maximized: window.maximized ?? false,
+    fullscreen: window.fullscreen ?? false,
+    focused: window.focused ?? false,
+  }));
+  setMockState({ windows });
+}
+
+if (typeof window !== "undefined") {
+  const target = window as unknown as {
+    fw?: { send?: (message: unknown) => void; receive?: (message: unknown) => void };
+  };
+  const fw = target.fw ?? (target.fw = {});
+  fw.receive = (message: unknown) => {
+    if (message && typeof message === "object" && "type" in message) {
+      applySnapshot(message as WireSnapshot);
+    }
+  };
+}
+
 /** Usado por fw-mock e por testes para observar comandos do desktop. */
 export function onCommand(handler: (command: Command) => void): () => void {
   commandHandlers.add(handler);
