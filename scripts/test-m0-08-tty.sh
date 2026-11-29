@@ -52,7 +52,9 @@ if [[ $# -gt $max_args ]]; then
   exit 2
 fi
 if [[ "$MODE" == "full" ]]; then
-  if [[ $# -lt 1 || -z "${FW_DRM_SSH_TARGET:-}" ]]; then
+  # Aceita o destino como argumento ou via FW_DRM_SSH_TARGET; o script da TTY
+  # usa o argumento posicional.
+  if [[ $# -lt 1 && -z "${FW_DRM_SSH_TARGET:-}" ]]; then
     echo "o modo completo exige o destino SSH deste host" >&2
     exit 2
   fi

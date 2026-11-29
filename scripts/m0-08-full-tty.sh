@@ -69,6 +69,7 @@ read -r -p 'Digite SIM para iniciar as três sessões: ' confirm
 [[ "$confirm" == "SIM" ]] || { echo "cancelado; nada foi executado" >&2; exit 1; }
 
 cd "$ROOT"
+FW_DRM_SSH_TARGET="$SSH_TARGET" \
 FW_DRM_LIBSEAT_BACKEND=logind \
 FW_DRM_LIBSEAT_LOG_LEVEL="${FW_DRM_LIBSEAT_LOG_LEVEL:-info}" \
 FW_DRM_TTY_FULL=1 \

@@ -29,6 +29,25 @@ class M08ScriptsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("TTY3 física", result.stdout)
 
+    def test_full_launcher_accepts_target_as_positional_argument(self):
+        env = os.environ.copy()
+        env.pop("FW_DRM_SSH_TARGET", None)
+        env["FW_DRM_TTY_FULL"] = "1"
+        result = subprocess.run(
+            ["bash", str(ROOT / "scripts" / "test-m0-08-tty.sh"),
+             "--full", "simulacao@host", "2"],
+            cwd=ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("TTY física", result.stdout)
+        self.assertNotIn("destino SSH", result.stdout)
+
     def test_full_tty_refuses_non_tty_before_anything(self):
         result = run(TTY_SCRIPT)
         self.assertEqual(result.returncode, 1, result.stdout)
