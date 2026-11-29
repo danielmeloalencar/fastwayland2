@@ -1,6 +1,6 @@
 # ADR-001 — Modelo de processos do shell
 
-- Status: decisão técnica tomada em M0-10; congelamento formal no Gate G0 (M0-11)
+- Status: aceito — hipótese B congelada no Gate G0 (M0-11)
 - Data: 2026-11-28 · atualizado 2026-11-29 (M0-10)
 - Tarefas: M0-05, M0-10, M0-11
 

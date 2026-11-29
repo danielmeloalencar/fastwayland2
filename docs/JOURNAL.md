@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M0-11
+- **Gate G0 congelado**: revisão dos spikes M0-04..M0-10 e das decisões. ADR-001 (B: host separado, WPE arquivado após M0-10), ADR-003 (transação request→ack→commit) e ADR-004 (oclusão/hit-test) passaram a `aceito`; ADR-005 (CSD/SSD) já estava aceita; ADR-002 foi criada para registrar a decisão real de backends/sessão (winit no dev, DRM+libseat/logind na sessão, Super+Shift+E, watchdog e restauração explícita de KMS), preenchendo a lacuna de numeração sem inventar decisão nova.
+- `docs/ARCHITECTURE.md`: marcadores 🔬 passaram a histórico; tabela R1..R9 reavaliada com o resultado de M0 e a tarefa de produção correspondente; §14 resume o congelamento e lista explicitamente o que ficou de fora (DRM multi-output, latência ponta a ponta, crash do host, HiDPI, X11, IME, blur, protocolos das ondas 1/2).
+- Nenhuma capacidade nova implementada neste gate. `scripts/check.sh` verde; STATUS regenerado; próxima fatia M1-01. Referência GPL consultada apenas como contraste arquitetural, sem código copiado.
+
 ### 2026-11-29 · @opencode · done M0-10
 - **Aceite concluído**: tabela e decisão final em `docs/adr/ADR-001-modelo-de-processos.md`. Soak de 30 min em `target/m0-10/soak-30m/`: A (WPE em processo) `111983` quadros, 62 FPS, p50/p95 16/17 ms, RSS médio 517725 KiB; B (`fw-shell-host` WebKitGTK) `106551` quadros, 59 FPS, p50/p95 17/17 ms, RSS médio 658362 KiB. Ambos sem crash e sem gaps de amostragem >5 s. Comando: `FW_M0_10_SKIP_A=1 FW_M0_10_SECONDS=1800 FW_SUITE_LOG_DIR=target/m0-10/soak-30m tests/hardware/m0-10-shell-compare.sh`.
 - **Decisão**: manter B. A economia de ~21% de RSS não compensa linkar WebKit ao compositor, pois o requisito de isolamento de crash é mais forte e não houve ganho de latência (p95 igual). Protótipo A fica fora do caminho de produção; congelamento formal no Gate G0 (M0-11).

@@ -1,6 +1,6 @@
 # ADR-003 — Transação de geometria entre DOM e superfície
 
-- Status: rascunho — mecanismo validado no spike; integração produtiva na M1-02/M1-05
+- Status: aceito — mecanismo validado no spike e congelado no Gate G0 (M0-11); integração produtiva na M1-02/M1-05
 - Data: 2026-11-28
 - Tarefas: M0-07, M1-02, M1-05, M0-11
 

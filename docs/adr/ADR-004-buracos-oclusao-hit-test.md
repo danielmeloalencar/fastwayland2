@@ -1,6 +1,6 @@
 # ADR-004 — Buracos, recorte de oclusão e hit-test
 
-- Status: rascunho — mecanismo validado no spike; produção na M1-05
+- Status: aceito — mecanismo validado no spike e congelado no Gate G0 (M0-11); produção na M1-05
 - Data: 2026-11-28
 - Tarefas: M0-06, M1-05
 

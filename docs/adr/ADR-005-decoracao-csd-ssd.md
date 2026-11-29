@@ -1,6 +1,6 @@
 # ADR-005 — Decoração CSD/SSD: negociação, geometria e estados
 
-- Status: aceito para M0-09 (diretriz de implementação para M1-06/M1-07)
+- Status: aceito — diretriz congelada no Gate G0 (M0-11) para implementação em M1-06/M1-07
 - Data: 2026-11-29
 - Relacionados: ARCHITECTURE §4, SDK-API §1/`WindowState`, COMPAT.md, ADR-003, ADR-004
 

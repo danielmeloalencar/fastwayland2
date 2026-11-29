@@ -1,6 +1,6 @@
 # ARCHITECTURE — fast-wayland
 
-> Itens 🔬 são hipóteses a validar nos spikes de M0; o resultado vira ADR em `docs/adr/` e este documento é atualizado.
+> As hipóteses 🔬 de M0 foram validadas e **congeladas no Gate G0 (M0-11)** pelas ADR-001..005. Marcadores 🔬 permanecem só como histórico de origem; a decisão prevalece nas ADRs. O que ainda não foi implementado pertence a M1/M3 e está listado em §15.
 
 ## 1. Princípios
 1. **SDK, não compositor em JS.** Rust: Wayland, input, DRM/KMS, composição, efeitos. JS/HTML/CSS: aparência e política (layout, snap, foco, atalhos, painéis).
@@ -94,17 +94,25 @@ Moldura (DOM, 1–2 frames de latência) e superfície (compositor) devem mover 
 Ocioso ~0% CPU (sem dano, sem repaint). Arrasto: ≤ 3 frames de latência. Host ≤ ~250 MB RSS/output (medir em M0). Recuperação de crash do host < 2 s.
 
 ## 13. Riscos
-| ID | Risco | Mitigação |
-|---|---|---|
-| R1 | Dessincronia moldura×superfície | transação+ack (§6); M0-07 |
-| R2 | Alpha/input-region no WebKitGTK/GTK4 | M0-05; plano A |
-| R3 | Blur de fundo só existe no compositor | `<Backdrop>` + efeito Rust (M2-10) |
-| R4 | Popups de clientes sobre o shell | plano de popups (§3) |
-| R5 | Memória do WebKit por output | M0-10; avaliar alternativas |
-| R6 | DRM/KMS no hardware real | M0-08 cedo; watchdog; SSH |
-| R7 | Mudanças na API do Smithay | pin + tarefa de upgrade |
-| R8 | Semântica CSD divergente entre toolkits | matriz COMPAT desde M0-09 |
-| R9 | Protocolos staging mudam | verificar XML local; versionar suporte |
+| ID | Risco | Mitigação | Situação após M0 |
+|---|---|---|---|
+| R1 | Dessincronia moldura×superfície | transação+ack (§6) | validado em M0-07 (187 quadros, 120 transações); produção em M1-02/M1-05 |
+| R2 | Alpha/input-region no WebKitGTK/GTK4 | host separado (ADR-001 B) | validado em M0-05 (blend por pixel e `set_input_region`); plano A arquivado após M0-10 |
+| R3 | Blur de fundo só existe no compositor | `<Backdrop>` + efeito Rust | aberto; M2-10 |
+| R4 | Popups de clientes sobre o shell | plano de popups (§3) | aberto; M2-05 |
+| R5 | Memória do WebKit por output | medir e comparar A×B | medido em M0-10: B ~658 MiB vs A ~518 MiB de média; B mantido pelo isolamento de crash |
+| R6 | DRM/KMS no hardware real | watchdog + saída de emergência + restauração explícita | provado em M0-08 com logind e Super+Shift+E; hotplug/multi-output em M1-09 |
+| R7 | Mudanças na API do Smithay | pin `=0.7.0` | sem upgrade; tarefa dedicada |
+| R8 | Semântica CSD divergente entre toolkits | matriz COMPAT + ADR-005 | medido em M0-09; loop KDE evitado; implementação em M1-06/M1-07 |
+| R9 | Protocolos staging mudam | verificar XML local; versionar suporte | PROTOCOLS permanece aberto; ondas M1/M3/M5 |
 
-## 14. Glossário
+## 14. Gate G0 — arquitetura congelada (M0-11)
+- **Processos (ADR-001):** shell em `fw-shell-host` separado por output; o compositor não linka GTK/WebKit. WPE em processo medido em M0-10 e arquivado: economia de ~21% de RSS não compensa acoplar o motor ao compositor, sem ganho de latência.
+- **Backends/sessão (ADR-002):** winit no dev/CI; DRM via libseat/logind na sessão real, com Super+Shift+E, watchdog e restauração explícita de KMS. `auto`/seatd e hotplug/multi-output seguem fora do escopo validado.
+- **Geometria (ADR-003):** transação `setGeometry → ack → commit do shell`; fila equivalente no core/mock.
+- **Oclusão/input (ADR-004):** subtração sequencial de retângulos opacos + `clip-path(evenodd)` e hit-test top-first.
+- **Decoração (ADR-005):** `auto` respeita o cliente; uma resposta de decoração por `new_decoration`; configure inicial em `new_toplevel`; `geometry`/insets e estados `tiled`/`maximized` no configure.
+- **Fora do congelamento:** implementação de produção das capacidades acima (M1-01..M1-09), protocolos das ondas 1/2, serviços, XWayland e win11. O que M0 não cobriu — DRM multi-output, latência ponta a ponta, crash do host, HiDPI, X11, IME, blur — continua como trabalho explícito no ROADMAP, não como dívida escondida.
+
+## 15. Glossário
 **Plano do shell**: superfície única do host por output. **Buraco/hole**: região transparente onde o compositor mostra uma superfície. **Mirror hole**: cópia escalada de janela. **SSD/CSD**: decoração no servidor/cliente. **Grab**: operação interativa de mover/redimensionar. **Output**: monitor.
