@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-01
+- Base do compositor consolidada: `config.rs` carrega JSON de `--config`/`FW_CONFIG`/arquivo padrão com defaults, valida antes de qualquer backend e deixa a CLI sobrepor; `Compositor::new` recebe a config (seat/repeat); `--help` agora documenta o binário de produção. 4 testes novos, 13 no crate.
+- Evidência `target/m1-01/backends/`: `help=ok`, `config_validation=ok`, `winit_backend=ok`. DRM permanece selecionável e coberto pela evidência real de M0-08; não foi reexecutado sem TTY/validação humana.
+- Referência (GPL) consultada apenas para o padrão `--config` + precedência da CLI; nenhum código copiado. `scripts/check.sh` verde; STATUS regenerado; próxima M1-02.
+
 ### 2026-11-29 · @opencode · done M0-11
 - **Gate G0 congelado**: revisão dos spikes M0-04..M0-10 e das decisões. ADR-001 (B: host separado, WPE arquivado após M0-10), ADR-003 (transação request→ack→commit) e ADR-004 (oclusão/hit-test) passaram a `aceito`; ADR-005 (CSD/SSD) já estava aceita; ADR-002 foi criada para registrar a decisão real de backends/sessão (winit no dev, DRM+libseat/logind na sessão, Super+Shift+E, watchdog e restauração explícita de KMS), preenchendo a lacuna de numeração sem inventar decisão nova.
 - `docs/ARCHITECTURE.md`: marcadores 🔬 passaram a histórico; tabela R1..R9 reavaliada com o resultado de M0 e a tarefa de produção correspondente; §14 resume o congelamento e lista explicitamente o que ficou de fora (DRM multi-output, latência ponta a ponta, crash do host, HiDPI, X11, IME, blur, protocolos das ondas 1/2).
