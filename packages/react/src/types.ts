@@ -1,5 +1,3 @@
-// TEMPORÁRIO (M0-01): contrato de tipos para validar o north-star, sem implementação runtime.
-// Substituir pelas implementações e tipos gerados na M1-04; não usar como prova de funcionamento do SDK.
 
 import type {
   ButtonHTMLAttributes,
@@ -82,6 +80,7 @@ export interface Workspace {
   index: number;
   name?: string;
   outputId: string;
+  active?: boolean;
   focus(): void;
   rename(name: string): void;
   remove(): void;
@@ -127,11 +126,11 @@ export interface DesktopOptions {
   };
 }
 
-export const Shell: {
+export declare const Shell: {
   mount(app: ReactNode, options?: DesktopOptions): void;
 };
 
-export function defineDesktop(options: DesktopOptions): DesktopOptions;
+export declare function defineDesktop(options: DesktopOptions): DesktopOptions;
 
 export type Layout = (context: {
   windows: WindowState[];
@@ -139,12 +138,12 @@ export type Layout = (context: {
   output: Output;
 }) => Record<string, Rect>;
 
-export const Outputs: ComponentType<{ children?: ReactNode }>;
+export declare const Outputs: ComponentType<{ children?: ReactNode }>;
 
 export interface DesktopProps extends HTMLAttributes<HTMLDivElement> {
   onDropFiles?(files: string[]): void;
 }
-export const Desktop: ComponentType<DesktopProps>;
+export declare const Desktop: ComponentType<DesktopProps>;
 
 export interface WindowLayerProps {
   layout?: Layout;
@@ -154,7 +153,7 @@ export interface WindowLayerProps {
   scale?: number;
   interactive?: boolean;
 }
-export const WindowLayer: ComponentType<WindowLayerProps>;
+export declare const WindowLayer: ComponentType<WindowLayerProps>;
 
 export interface WindowAnimation {
   scale?: number;
@@ -173,21 +172,21 @@ export interface WindowPreviewProps extends HTMLAttributes<HTMLDivElement> {
   window: string;
 }
 
-export const Window: {
+export declare const Window: {
   Frame: ComponentType<WindowFrameProps>;
   Surface: ComponentType<HTMLAttributes<HTMLDivElement>>;
   Preview: ComponentType<WindowPreviewProps>;
 };
 
-export const TitleBar: ComponentType<HTMLAttributes<HTMLDivElement>>;
-export const WindowIcon: ComponentType<HTMLAttributes<HTMLElement> & { size?: number }>;
-export const WindowTitle: ComponentType<HTMLAttributes<HTMLSpanElement>>;
+export declare const TitleBar: ComponentType<HTMLAttributes<HTMLDivElement>>;
+export declare const WindowIcon: ComponentType<HTMLAttributes<HTMLElement> & { size?: number }>;
+export declare const WindowTitle: ComponentType<HTMLAttributes<HTMLSpanElement>>;
 
 export interface WindowButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   action: "minimize" | "maximize" | "restore" | "fullscreen" | "close";
 }
-export const WindowButton: ComponentType<WindowButtonProps>;
-export const ResizeHandles: ComponentType<HTMLAttributes<HTMLDivElement> & { thickness?: number }>;
+export declare const WindowButton: ComponentType<WindowButtonProps>;
+export declare const ResizeHandles: ComponentType<HTMLAttributes<HTMLDivElement> & { thickness?: number }>;
 
 export interface LayerProps extends HTMLAttributes<HTMLDivElement> {
   position: "bottom" | "top" | "left" | "right" | "fill" | "center" | "overlay";
@@ -195,42 +194,42 @@ export interface LayerProps extends HTMLAttributes<HTMLDivElement> {
   keyboard?: "none" | "on-demand" | "exclusive";
   passthrough?: boolean;
 }
-export const Layer: ComponentType<LayerProps>;
+export declare const Layer: ComponentType<LayerProps>;
 
 export interface OverlayProps {
   children?: ReactNode;
   onDismiss(): void;
   dim?: boolean;
 }
-export const Overlay: ComponentType<OverlayProps>;
-export const Lock: ComponentType<{ children?: ReactNode }>;
+export declare const Overlay: ComponentType<OverlayProps>;
+export declare const Lock: ComponentType<{ children?: ReactNode }>;
 
 export interface WidgetProps {
   children?: ReactNode;
   position: Point;
   onMove(position: Point): void;
 }
-export const Widget: ComponentType<WidgetProps>;
+export declare const Widget: ComponentType<WidgetProps>;
 
 export interface BackdropProps extends HTMLAttributes<HTMLDivElement> {
   blur?: number;
   tint?: string;
   radius?: number;
 }
-export const Backdrop: ComponentType<BackdropProps>;
-export const Icon: ComponentType<HTMLAttributes<HTMLElement> & { name: string; size: number }>;
-export const Glyph: ComponentType<HTMLAttributes<HTMLElement> & { name: string; size: number }>;
+export declare const Backdrop: ComponentType<BackdropProps>;
+export declare const Icon: ComponentType<HTMLAttributes<HTMLElement> & { name: string; size: number }>;
+export declare const Glyph: ComponentType<HTMLAttributes<HTMLElement> & { name: string; size: number }>;
 
-export function cx(...values: Array<string | false | null | undefined>): string;
+export declare function cx(...values: Array<string | false | null | undefined>): string;
 
-export function useWindows<T = WindowState[]>(selector?: (windows: WindowState[]) => T): T;
-export function useWindow(): WindowState;
-export function useActiveWindow(): WindowState | null;
-export function useWorkspaces(): Workspace[];
-export function useActiveWorkspace(): Workspace;
-export function useOutputs(): Output[];
-export function useOutput(): Output;
-export function useWorkArea(): Rect;
+export declare function useWindows<T = WindowState[]>(selector?: (windows: WindowState[]) => T): T;
+export declare function useWindow(): WindowState;
+export declare function useActiveWindow(): WindowState | null;
+export declare function useWorkspaces(): Workspace[];
+export declare function useActiveWorkspace(): Workspace;
+export declare function useOutputs(): Output[];
+export declare function useOutput(): Output;
+export declare function useWorkArea(): Rect;
 
 export interface WindowGrabEvent {
   window: WindowState;
@@ -241,21 +240,21 @@ export interface WindowGrabEvent {
   cancelled?: boolean;
 }
 
-export function useWindowGrab(handlers: {
+export declare function useWindowGrab(handlers: {
   onStart?(event: WindowGrabEvent): void;
   onMove?(event: WindowGrabEvent): void;
   onEnd?(event: WindowGrabEvent): void;
 }): void;
 
-export function useWindowMenuRequests(
+export declare function useWindowMenuRequests(
   handler: (window: WindowState, at: Point) => void,
 ): void;
 
-export function useWindowDrag(
+export declare function useWindowDrag(
   window: WindowState,
 ): Pick<HTMLAttributes<HTMLDivElement>, "draggable" | "onDragStart">;
 
-export function useWindowDrop<Element extends HTMLElement = HTMLElement>(
+export declare function useWindowDrop<Element extends HTMLElement = HTMLElement>(
   handler: (window: WindowState) => void,
 ): Pick<HTMLAttributes<Element>, "onDragOver" | "onDrop">;
 
@@ -273,13 +272,13 @@ export interface ShellApi {
     prev(): Workspace;
   };
 }
-export function useShell(): ShellApi;
+export declare function useShell(): ShellApi;
 
-export function usePersistedState<T>(
+export declare function usePersistedState<T>(
   key: string,
   initial: T,
 ): [T, Dispatch<SetStateAction<T>>];
-export function useSharedState<T>(
+export declare function useSharedState<T>(
   key: string,
   initial: T,
 ): [T, Dispatch<SetStateAction<T>>];
@@ -288,23 +287,23 @@ export interface KeybindOptions {
   whenLocked?: boolean;
   repeat?: boolean;
 }
-export function useKeybind(
+export declare function useKeybind(
   combo: `${string}1..9`,
   handler: (n: number) => void,
   options?: KeybindOptions,
 ): void;
-export function useKeybind(combo: string, handler: () => void, options?: KeybindOptions): void;
+export declare function useKeybind(combo: string, handler: () => void, options?: KeybindOptions): void;
 
-export function useClock(ms: number): Date;
-export function useIdle(seconds: number): boolean;
-export function useKeyboardLayout(): {
+export declare function useClock(ms: number): Date;
+export declare function useIdle(seconds: number): boolean;
+export declare function useKeyboardLayout(): {
   layouts: unknown[];
   current: number;
   set(index: number): void;
   next(): void;
 };
 
-export function useSystemAppearance(): {
+export declare function useSystemAppearance(): {
   colorScheme: "light" | "dark";
   setColorScheme(scheme: "light" | "dark"): void;
   accent: string;
@@ -325,9 +324,9 @@ export interface App {
   launch(): void;
 }
 
-export function useApps(options?: { query?: string; limit?: number; category?: string }): App[];
-export function useApp(id: string): App | null;
-export function useRecentApps(n: number): App[];
+export declare function useApps(options?: { query?: string; limit?: number; category?: string }): App[];
+export declare function useApp(id: string): App | null;
+export declare function useRecentApps(n: number): App[];
 
 export interface MenuNode {
   id: string;
@@ -349,7 +348,7 @@ export interface TrayItem {
   secondaryActivate(at?: Point): void;
   getMenu(): Promise<MenuNode[]>;
 }
-export function useTray(): TrayItem[];
+export declare function useTray(): TrayItem[];
 
 export interface Notification {
   id: string;
@@ -364,7 +363,7 @@ export interface Notification {
   invokeDefault(): void;
 }
 
-export function useNotifications(): {
+export declare function useNotifications(): {
   all: Notification[];
   popups: Notification[];
   unread: number;
@@ -374,7 +373,7 @@ export function useNotifications(): {
   setDoNotDisturb(value: boolean): void;
 };
 
-export function useSession(): {
+export declare function useSession(): {
   locked: boolean;
   lock(): void;
   unlock(password: string): Promise<boolean>;
@@ -385,7 +384,7 @@ export function useSession(): {
   powerOff(): void;
 };
 
-export function useAudio(): {
+export declare function useAudio(): {
   volume: number;
   muted: boolean;
   setVolume(value: number): void;
@@ -395,13 +394,13 @@ export function useAudio(): {
   setDefaultOutput(id: string): void;
 };
 
-export function useBrightness(): {
+export declare function useBrightness(): {
   value: number;
   setValue(value: number): void;
   available: boolean;
 };
 
-export function useNetwork(): {
+export declare function useNetwork(): {
   wifi: {
     enabled: boolean;
     connected: boolean;
@@ -414,13 +413,13 @@ export function useNetwork(): {
   ethernet: { connected: boolean };
 };
 
-export function useBluetooth(): {
+export declare function useBluetooth(): {
   enabled: boolean;
   setEnabled(value: boolean): void;
   devices: unknown[];
 };
 
-export function useBattery(): {
+export declare function useBattery(): {
   present: boolean;
   percent: number;
   charging: boolean;
@@ -429,7 +428,7 @@ export function useBattery(): {
   setProfile(profile: string): void;
 };
 
-export function useMedia(): {
+export declare function useMedia(): {
   player?: string;
   title?: string;
   artist?: string;
@@ -441,13 +440,13 @@ export function useMedia(): {
   previous(): void;
 };
 
-export function useClipboard(): {
+export declare function useClipboard(): {
   history: string[];
   copy(text: string): void;
   clear(): void;
 };
 
-export function useScreenshot(): {
+export declare function useScreenshot(): {
   capture(options: {
     target: "region" | "window" | "output";
     copyToClipboard?: boolean;

@@ -4,18 +4,18 @@
   "private": true,
   "type": "module",
   "license": "MIT OR Apache-2.0",
-  "types": "./src/index.d.ts",
+  "types": "./src/index.ts",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
+      "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
     "./layouts": {
-      "types": "./src/layouts.d.ts",
+      "types": "./src/layouts.ts",
       "default": "./src/layouts.ts"
     },
     "./snap": {
-      "types": "./src/snap.d.ts",
+      "types": "./src/snap.ts",
       "default": "./src/snap.ts"
     }
   },

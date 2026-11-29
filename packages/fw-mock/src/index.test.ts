@@ -3,12 +3,21 @@ import * as core from "@fast-wayland/core";
 import {
   GeometryTransactionQueue,
   hitTest,
+  mockState,
+  mockWindow,
   regionsToClipPath,
   subtractRect,
   visibleRegions,
 } from "./index.js";
 
 describe("core geometry equivalents", () => {
+  it("re-exports the SDK and its mock helpers", async () => {
+    const sdk = await import("fast-wayland");
+    expect(mockState).toBe(sdk.mockState);
+    expect(mockWindow).toBe(sdk.mockWindow);
+    expect(sdk.WindowLayer).toBeTypeOf("function");
+  });
+
   it("re-exports the deterministic core implementations", () => {
     expect(subtractRect).toBe(core.subtractRect);
     expect(visibleRegions).toBe(core.visibleRegions);

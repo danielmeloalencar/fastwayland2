@@ -5,7 +5,8 @@
   "type": "module",
   "license": "MIT OR Apache-2.0",
   "dependencies": {
-    "@fast-wayland/core": "workspace:*"
+    "@fast-wayland/core": "workspace:*",
+    "fast-wayland": "workspace:*"
   },
   "types": "./src/index.ts",
   "exports": {

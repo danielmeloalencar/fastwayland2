@@ -1,8 +1,10 @@
+// fw-mock: mesmo contrato do SDK com estado simulado, sem Wayland/WebKit.
+
 export {
-  GeometryTransactionQueue,
-  hitTest,
-  regionsToClipPath,
-  subtractRect,
-  visibleRegions,
-} from "@fast-wayland/core";
-export type { GeometryRequest, HitTestTarget, Point, Rect } from "@fast-wayland/core";
+  mockState,
+  mockWindow,
+  onCommand,
+  resetMockState,
+  setMockState,
+} from "fast-wayland";
+export * from "fast-wayland";
