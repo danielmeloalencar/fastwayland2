@@ -3,13 +3,12 @@
 Atualizado: 2026-11-29  ·  Feito: 20/84
 
 ## Próximas tarefas disponíveis (deps satisfeitas)
-- **M1-09** · Backend DRM/KMS produtivo: libseat, hotplug, multi-output, watchdog, atalho de emergência, sessão `.desktop` [C]
 - **M2-10** · `<Backdrop>`: blur (dual-Kawase), raio, tint no compositor [C][S]
 - **M2-11** · `Window.Preview` e `WindowLayer scale` (mirror holes) [C][S]
 - **M7-06** · CI: build, testes, lint, tipos gerados, conformance, empacotamento [C][S]
 
 ## Em andamento
-- nada
+- M1-09 · Backend DRM/KMS produtivo: libseat, hotplug, multi-output, watchdog, atalho de emergência, sessão `.desktop` [C] `~ @opencode 2026-11-29`
 
 ## Bloqueadas
 - nada
