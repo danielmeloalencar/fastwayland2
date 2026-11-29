@@ -71,7 +71,7 @@ fn options() -> Result<Option<SurfaceSpec>, String> {
     let solid = SurfaceSpec {
         width: 1280,
         height: 800,
-        color: [0x20, 0xc0, 0x20, 0xff],
+        color: [0x30, 0xff, 0x30, 0xff],
         app_id: "dev.fast_wayland.TestSolid",
         title: "fast-wayland solid client",
         fullscreen: true,
@@ -105,7 +105,7 @@ fn options() -> Result<Option<SurfaceSpec>, String> {
                     "scene A",
                 ),
                 "b" => (
-                    [0x20, 0xc0, 0x20, 0xff],
+                    [0x30, 0xff, 0x30, 0xff],
                     "dev.fast_wayland.TestB",
                     "scene B",
                 ),

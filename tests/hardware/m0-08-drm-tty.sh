@@ -641,8 +641,9 @@ if [[ "$LOCAL_SHORTCUT_ONLY" == "1" ]]; then
   exit 0
 fi
 
-printf '\nA primeira sessão exibirá uma tela verde. Ao vê-la, aguarde dois segundos e\n'
-printf 'pressione fisicamente Super+Shift+E. O watchdog independente encerrará em %ss.\n' \
+printf '\nA primeira sessão deve mostrar VERDE CLARO nos DOIS monitores (fundo verde\n'
+printf '+ cliente verde). Só pressione o atalho depois que os DOIS estiverem verdes e\n'
+printf 'se passaram dois segundos: Super+Shift+E. Watchdog independente em %ss.\n' \
   "$WATCHDOG_SECONDS"
 printf 'As três sessões são consecutivas no VT %s: sem retorno ao GNOME entre elas.\n' "$TEST_VT"
 printf 'As duas próximas telas verdes serão encerradas automaticamente por SSH e watchdog.\n'

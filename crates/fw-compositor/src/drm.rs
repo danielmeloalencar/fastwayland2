@@ -1,12 +1,6 @@
 use std::{
-    cell::RefCell,
-    collections::{BTreeMap, HashMap},
-    error::Error,
-    io::ErrorKind,
-    path::PathBuf,
-    process::Command,
-    rc::Rc,
-    time::Duration,
+    cell::RefCell, collections::HashMap, error::Error, io::ErrorKind, path::PathBuf,
+    process::Command, rc::Rc, time::Duration,
 };
 
 use calloop::ping::{make_ping, Ping};
@@ -163,7 +157,6 @@ pub struct DrmBackend {
     output_memory: HashMap<String, (i32, i32)>,
     submitted_frames: u64,
     vblanks: u64,
-    pending_frame_callbacks: BTreeMap<u64, Vec<Window>>,
     retry: Ping,
     retry_pending: bool,
     paused: bool,
@@ -204,7 +197,9 @@ impl DrmBackend {
             let rendered = scanout.render_frame(
                 &mut self.renderer,
                 &elements,
-                [0.02, 0.08, 0.15, 1.0],
+                // Verde claro também no fundo: nos dois monitores o que não
+                // estiver coberto pelo cliente ainda mostra que o CRTC desenha.
+                [0.12, 0.75, 0.12, 1.0],
                 FrameFlags::DEFAULT,
             )?;
             if rendered.is_empty {
@@ -213,13 +208,6 @@ impl DrmBackend {
             self.submitted_frames += 1;
             let frame = self.submitted_frames;
             scanout.queue_frame(frame)?;
-            // O mesmo número de quadro serve para todos os outputs: o primeiro
-            // VBlank a concluí-lo responde aos callbacks, os demais apenas
-            // alimentam o próximo quadro daquele conector.
-            self.pending_frame_callbacks.insert(
-                frame,
-                data.state.space.elements().cloned().collect::<Vec<_>>(),
-            );
             if frame == 1 {
                 tracing::info!(?crtc, "primeiro quadro DRM submetido ao KMS");
             }
@@ -228,16 +216,17 @@ impl DrmBackend {
         Ok(())
     }
 
-    fn send_frame_callbacks(
-        &mut self,
-        frame: u64,
-        data: &mut CalloopData,
-    ) -> Result<(), Box<dyn Error>> {
-        let Some(windows) = self.pending_frame_callbacks.remove(&frame) else {
-            // Outro output já respondeu pelos callbacks deste quadro.
-            tracing::debug!(frame, "quadro DRM concluído em outro output");
+    /// Convida os clientes a pintarem. Segue o relógio do compositor, não o
+    /// VBlank: um cliente que só pinta quando é convidado não gera dano, e sem
+    /// dano o `DrmCompositor` não agenda quadro nem produz VBlank — o sistema
+    /// travaria esperando um callback que nunca chega (observado no ensaio
+    /// M1-09 com `DrmOutputManager`).
+    fn send_frame_callbacks(&mut self, data: &mut CalloopData) -> Result<(), Box<dyn Error>> {
+        let windows: Vec<Window> = data.state.space.elements().cloned().collect();
+        let Some(output) = self.dm_outputs.values().next().cloned() else {
             return Ok(());
         };
+        let frame = self.submitted_frames;
         if !windows.is_empty() {
             tracing::debug!(
                 frame,
@@ -245,9 +234,6 @@ impl DrmBackend {
                 "callbacks do quadro DRM enviados após VBlank"
             );
         }
-        let Some(output) = self.dm_outputs.values().next().cloned() else {
-            return Ok(());
-        };
         let state = &mut data.state;
         for window in windows {
             window.send_frame(
@@ -268,7 +254,7 @@ impl DrmBackend {
             tracing::warn!(?crtc, "VBlank de CRTC sem scanout registrado");
             return;
         };
-        let frame = match scanout.frame_submitted() {
+        match scanout.frame_submitted() {
             Ok(Some(frame)) => {
                 self.vblanks += 1;
                 tracing::debug!(
@@ -291,10 +277,6 @@ impl DrmBackend {
                 return;
             }
         };
-        if let Err(error) = self.send_frame_callbacks(frame, data) {
-            self.record_failure(data, "callbacks de quadro", error.as_ref());
-            return;
-        }
         if let Err(error) = self.render_output(crtc, data) {
             self.record_failure(data, "render no VBlank", error.as_ref());
         }
@@ -913,7 +895,6 @@ pub fn init_drm(
             .collect(),
         submitted_frames: 0,
         vblanks: 0,
-        pending_frame_callbacks: BTreeMap::new(),
         retry,
         retry_pending: false,
         paused: false,
@@ -1025,6 +1006,26 @@ pub fn init_drm(
                 }
             }
             TimeoutAction::Drop
+        })?;
+
+    // Relógio de quadros: convida os clientes mesmo quando nada mudou. Sem
+    // isso, um `DrmCompositor` não agenda VBlank e o cliente que espera
+    // `wl_surface.frame` nunca é atendido (falha observada no ensaio real).
+    let clock_backend = Rc::clone(&backend);
+    event_loop
+        .handle()
+        .insert_source(Timer::immediate(), move |_, _, data| {
+            let mut slot = clock_backend.borrow_mut();
+            if let Some(backend) = slot.as_mut() {
+                if let Err(error) = backend.send_frame_callbacks(data) {
+                    backend.record_failure(data, "relógio de quadros DRM", error.as_ref());
+                    return TimeoutAction::Drop;
+                }
+                if let Err(error) = backend.render(data) {
+                    backend.record_failure(data, "render no relógio de quadros", error.as_ref());
+                }
+            }
+            TimeoutAction::ToDuration(Duration::from_millis(16))
         })?;
 
     let atomic = backend
