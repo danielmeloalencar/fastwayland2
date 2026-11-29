@@ -2,6 +2,12 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · M1-12 em andamento (pendente visual)
+- A inspeção visual da M1-10 revelou seis defeitos reais no shell: tela de bloqueio sempre montada, região de input vazia no bundle, layers sem posicionamento, ponte `fw.send` ausente no bundle, papel de parede opaco cobrindo os clientes e seleção de texto no DOM. Todos foram corrigidos no SDK/host (não no exemplo) e confirmados: as 3 janelas aparecem, a taskbar fica na base e o input funciona.
+- Permanece um defeito: ao arrastar uma janela sobre outra, o recorte de oclusão fica defasado e só se corrige com uma repintura após ~10 s. Tentativas registradas em `tasks/M1-12.md` (snapshot ao vivo no grab, depois com throttle de 16 ms), ambas sem sucesso na repetição do usuário.
+- Consultada a referência (`views.rs`, `input.rs`): o wallpaper é do compositor e as molduras são elementos com ids estáveis, com geometria reenviada a cada quadro — arquitetura diferente da nossa. Registrado como dívida; nenhum código GPL copiado.
+- Estado: branch `task/M1-12`, ROADMAP `[~]`, check verde, bundle/binários reconstruídos. Diagnóstico completo para continuidade em `tasks/M1-12.md`, seção Log.
+
 ### 2026-11-29 · @opencode · auditoria de estado (master / M1-10)
 - **Conteúdo correto:** master contém M1-10 e M1-09; STATUS 21/84 com M1-11 disponível; `target/m1-10/win11final/result.txt` e `docs/COMPAT.md` trazem as evidências. A ordem M1-10 → M1-09 segue a diretriz registrada anteriormente.
 - **Processo em desvio:** o reflog mostra `master` preso em `ae74219` (contrato inicial) até o fast-forward único de `b920047` às 16:05; as branches `task/*` nasceram em cadeia umas das outras, e não de um master atualizado — exatamente o que a regra nova em `AGENTS.md` (`cc0353e`, 16:11) proíbe. Decisão: **não reescrever histórico**; branches antigas ficam como auditoria e a base em master + merge ff-only após `done:` vale daqui em diante.
