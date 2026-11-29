@@ -245,12 +245,16 @@ start_diagnostics() {
       {
         printf "\n=== amostra %s (t+%ss) ===\n" "$sample" "$sample"
         printf "fgconsole="; fgconsole 2>&1 || true
-        echo "--- libseat/sessões ---"
-        echo "LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-auto}"
+        echo "--- sessões logind ---"
         loginctl list-sessions --no-legend 2>&1 || true
         for session in $(loginctl list-sessions --no-legend 2>/dev/null | awk "{print \$1}"); do
           loginctl show-session "$session" -p Active -p State -p TTY -p VTNr -p Type --no-pager 2>&1 || true
         done
+        echo "--- backend libseat / daemon de sessão ---"
+        echo "LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-auto}"
+        systemctl is-active seatd 2>&1 || true
+        systemctl is-active systemd-logind 2>&1 || true
+        ls -l /run/seatd.sock 2>&1 || true
         echo "--- proprietários de /dev/dri/card0 ---"
         fuser -v /dev/dri/card0 2>&1 || true
         echo "--- fds relevantes do compositor (pid=$pid) ---"
@@ -327,6 +331,12 @@ start_watchdog() {
     else
       echo "watchdog_process_already_exited=1" >> "$log"
     fi
+    # Nunca disputar o VT com um compositor ainda vivo: chvt só depois do
+    # processo sair, para não competir com a restauração KMS dele.
+    if kill -0 "$pid" 2>/dev/null; then
+      echo "watchdog_restore_vt=FAIL: compositor ainda vivo" >> "$log"
+      exit 1
+    fi
     if chvt "$restore_vt"; then
       echo "watchdog_restore_vt=ok" >> "$log"
     else
@@ -346,8 +356,13 @@ start_case() {
   local log="$EVIDENCE/$name.log"
   rm -f "$CURRENT_CONTROL"
   : >"$log"
-  setsid env RUST_LOG=fw_compositor=debug,smithay=info,smithay::backend::drm::device::atomic=debug \
-    "$BIN" --backend drm --control-socket "$CURRENT_CONTROL" \
+  local -a trace=()
+  if [[ "${FW_DRM_STRACE:-0}" == "1" ]]; then
+    command -v strace >/dev/null || { echo "strace solicitado mas ausente" >&2; return 1; }
+    trace=(strace -f -yy -e trace=ioctl -o "$EVIDENCE/$name.strace")
+  fi
+  setsid env RUST_LOG=fw_compositor=debug,smithay=info,smithay::backend::drm::device::atomic=debug,smithay::backend::session=debug \
+    "${trace[@]}" "$BIN" --backend drm --control-socket "$CURRENT_CONTROL" \
     --command "$CLIENT" --solid >>"$log" 2>&1 &
   CURRENT_PID=$!
   start_watchdog "$CURRENT_PID" "$CURRENT_CONTROL" "$log"
@@ -480,8 +495,9 @@ run_ssh_case() {
   fi
 }
 
-printf 'tty=%s\ntest_vt=%s\nrestore_vt=%s\nssh_target=%s\ncontrol_dir=%s\n' \
+printf 'tty=%s\ntest_vt=%s\nrestore_vt=%s\nssh_target=%s\ncontrol_dir=%s\nlibseat_backend=%s\nstrace=%s\n' \
   "$TTY_DEVICE" "$TEST_VT" "$RESTORE_VT" "${FW_DRM_SSH_TARGET:-}" "$CONTROL_DIR" \
+  "${LIBSEAT_BACKEND:-auto}" "${FW_DRM_STRACE:-0}" \
   > "$EVIDENCE/environment.txt"
 : > "$EVIDENCE/progress.txt"
 : > "$EVIDENCE/vt-restore.txt"

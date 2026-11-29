@@ -26,10 +26,7 @@ use smithay::{
             timer::{TimeoutAction, Timer},
             EventLoop,
         },
-        drm::{
-            control::{connector, crtc, Device as ControlDevice, Mode as DrmMode},
-            Device as BasicDevice,
-        },
+        drm::control::{connector, crtc, Device as ControlDevice, Mode as DrmMode},
         input::Libinput,
         rustix::fs::OFlags,
     },
@@ -329,21 +326,6 @@ impl DrmBackend {
     fn shutdown(mut self) -> Result<(), Box<dyn Error>> {
         self.input.suspend();
         self.log_state("início do shutdown DRM");
-        if self.session.is_active() {
-            // A sonda local de 2026-11-29 mostrou `clear_state` e `set_crtc`
-            // com EPERM mesmo sem `PauseSession`: o fd não era master. Tentar
-            // reaquisição apenas no teardown não reintroduz a pré-condição
-            // fatal de inicialização, que o kernel pode conceder depois.
-            match self.device.device_fd().acquire_master_lock() {
-                Ok(()) => tracing::info!("master DRM readquirido antes da restauração"),
-                Err(error) => tracing::warn!(
-                    %error,
-                    errno = %errno_of(&error),
-                    foreground_vt = foreground_vt(),
-                    "não foi possível readquirir DRM master no shutdown"
-                ),
-            }
-        }
         if self.paused && self.session.is_active() {
             if let Err(error) = self.device.activate(false) {
                 tracing::warn!(%error, "não foi possível reativar DRM para restaurar o KMS");
@@ -351,17 +333,16 @@ impl DrmBackend {
                 self.paused = false;
             }
         }
-        // A superfície precisa desfazer nosso modeset antes de religarmos o
-        // framebuffer anterior; o dispositivo permanece ativo e agora tentou
-        // reaquisição de master.
-        drop(self.surface);
+        // Não chamar SET/DROP_MASTER: o fd veio da libseat e o daemon é o dono
+        // do master. `DrmDeviceFd::new` já decidiu `privileged=false` quando o
+        // ioctl inicial falhou, então pause/activate/Drop não mexem no master.
+        // Restaurar ANTES de dropar a superfície evita o `clear_state` dela
+        // (outro modeset) por cima do estado que acabamos de devolver.
         let result = self.restore_state.restore(&self.device);
-        if result.is_ok() {
-            // A restauração explícita substitui o Drop atômico defeituoso do
-            // Smithay 0.7. pause evita uma segunda restauração inválida e
-            // devolve o master antes da troca de VT.
-            self.device.pause();
-        }
+        // Mesmo em falha, tornar o dispositivo inativo impede que o Drop da
+        // superfície tente um `clear_state` adicional sem master.
+        self.device.pause();
+        drop(self.surface);
         result
     }
 }

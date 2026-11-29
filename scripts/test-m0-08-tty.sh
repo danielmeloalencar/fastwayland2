@@ -252,6 +252,14 @@ else
     "FW_DRM_SSH_CONTROL_PATH=$SSH_CONTROL_PATH"
   )
 fi
+# Diagnóstico opcional, nunca ligado por padrão: forçar backend libseat ou
+# capturar ioctls muda o comportamento e exige decisão explícita.
+if [[ -n "${FW_DRM_LIBSEAT_BACKEND:-}" ]]; then
+  RUNNER_ENV+=("LIBSEAT_BACKEND=$FW_DRM_LIBSEAT_BACKEND")
+fi
+if [[ -n "${FW_DRM_STRACE:-}" ]]; then
+  RUNNER_ENV+=("FW_DRM_STRACE=$FW_DRM_STRACE")
+fi
 env "${RUNNER_ENV[@]}" \
   timeout --signal=TERM --kill-after=15s 12m \
   bash "$ROOT/tests/hardware/m0-08-drm-tty.sh" 2>&1 | tee "$RUN_DIR/console.log"
