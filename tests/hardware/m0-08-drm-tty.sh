@@ -17,7 +17,7 @@ PROBE_ONLY="${FW_DRM_RESTORE_PROBE_ONLY:-0}"
 SIMULATION="${FW_DRM_TTY_SIMULATION:-0}"
 if [[ "${FW_DRM_TTY_TEST:-0}" != "1" ]]; then
   echo "SKIP: ensaio destrutivo de VT não solicitado; defina FW_DRM_TTY_TEST=1 em uma TTY livre."
-  echo "Também são obrigatórios FW_DRM_RESTORE_VT, Ctrl+Alt+Shift+Esc físico e watchdog."
+  echo "Também são obrigatórios FW_DRM_RESTORE_VT, Super+Shift+E físico e watchdog."
   exit 77
 fi
 if [[ "$SIMULATION" != "1" && "$PROBE_ONLY" != "1" \
@@ -601,7 +601,7 @@ fi
 
 if [[ "$LOCAL_SHORTCUT_ONLY" == "1" ]]; then
   printf '\nSonda local: UMA tela verde por %ss. Ao vê-la, pressione fisicamente\n' "$PROBE_VISIBLE_SECONDS"
-  printf 'Ctrl+Alt+Shift+Esc. Não troque de VT nem use o mouse. Se você não pressionar,\n'
+  printf 'Super+Shift+E. Não troque de VT nem use o mouse. Se você não pressionar,\n'
   printf 'o watchdog encerrará em %ss e restaurará o VT %s como contingência.\n' \
     "$WATCHDOG_SECONDS" "$RESTORE_VT"
   sleep 5
@@ -615,7 +615,7 @@ if [[ "$LOCAL_SHORTCUT_ONLY" == "1" ]]; then
     exit 1
   fi
   wait_exit local-shortcut
-  if ! grep -q 'atalho de emergência Ctrl+Alt+Shift+Esc recebido' "$EVIDENCE/local-shortcut.log"; then
+  if ! grep -q 'atalho de emergência Super+Shift+E recebido' "$EVIDENCE/local-shortcut.log"; then
     echo "a sonda local não comprovou a saída pelo atalho físico" >&2
     exit 1
   fi
@@ -642,7 +642,7 @@ if [[ "$LOCAL_SHORTCUT_ONLY" == "1" ]]; then
 fi
 
 printf '\nA primeira sessão exibirá uma tela verde. Ao vê-la, aguarde dois segundos e\n'
-printf 'pressione fisicamente Ctrl+Alt+Shift+Esc. O watchdog independente encerrará em %ss.\n' \
+printf 'pressione fisicamente Super+Shift+E. O watchdog independente encerrará em %ss.\n' \
   "$WATCHDOG_SECONDS"
 printf 'As três sessões são consecutivas no VT %s: sem retorno ao GNOME entre elas.\n' "$TEST_VT"
 printf 'As duas próximas telas verdes serão encerradas automaticamente por SSH e watchdog.\n'
@@ -650,7 +650,7 @@ sleep 5
 start_case emergency
 wait_ready emergency
 wait_exit emergency
-grep -q 'atalho de emergência Ctrl+Alt+Shift+Esc recebido' "$EVIDENCE/emergency.log" || {
+grep -q 'atalho de emergência Super+Shift+E recebido' "$EVIDENCE/emergency.log" || {
   echo "a primeira sessão não comprovou saída pelo atalho" >&2
   exit 1
 }

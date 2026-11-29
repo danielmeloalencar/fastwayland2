@@ -120,10 +120,10 @@ class RunnerTest(unittest.TestCase):
         echo "primeiro quadro do cliente confirmado pelo compositor"
         if [[ "$name" == "local-shortcut" ]]; then
           sleep 2
-          echo "atalho de emergência Ctrl+Alt+Shift+Esc recebido"
+          echo "atalho de emergência Super+Shift+E recebido"
         elif [[ "$name" == "emergency" ]]; then
           sleep 1
-          echo "atalho de emergência Ctrl+Alt+Shift+Esc recebido"
+          echo "atalho de emergência Super+Shift+E recebido"
         else
           for _ in $(seq 1 300); do
             [[ -f "${control}.stop" ]] && break

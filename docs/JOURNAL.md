@@ -3,6 +3,11 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Nova execução real `target/m0-08-tty/20261129T052319Z-17654/` com `target/m0-08-monitor/20261129T052305Z-17262/`: `kbd_mode_before=3` → `kbd_mode=off` → restauração `kbd_mode=3`, mas o journal tornou a registrar `Secure Attention Key sequence pressed on seat seat0` às `05:23:38.558685Z`, 136 µs antes do atalho do compositor às `05:23:38.558821Z`. A 1ª sessão saiu limpa (`exit_status=0`, KMS restaurado); a 2ª recebeu `Disable callback` e falhou por sessão libseat inativa. Não houve `result.txt` e o desktop travou. Portanto K_OFF **não** bloqueia este SAK.
+- O código do console em `drivers/tty/vt/keyboard.c` explica o porquê: `k_spec()` ignora `VC_OFF` quando o símbolo é `K_SAK` ("SAK is allowed even in raw mode"). O atalho não é Alt+SysRq+K — `journalctl -k` não mostrou prefixo `sysrq:` neste boot, embora `kernel.sysrq=438` inclua o bit de SAK. A leitura de `dumpkeys` exige TTY/root e não foi feita daqui. Não há evidência para mexer em sysrq ou no keymap.
+- Decisão do usuário: trocar o atalho de emergência para `Super+Shift+E`, como no projeto de referência (`Mod4+Shift+e=exit`). Implementado em `crates/fw-compositor/src/input.rs` (`logo && shift && KEY_E`), com testes, e propagado para launcher, runner, mocks e documentação. O helper `scripts/m0-08-kbdmode.py` foi removido: não resolve o SAK e deixaria o teclado sem tradução se o compositor morresse. Nenhum DRM/VT foi tocado pelo agente; diff ainda pendente de revisão e de autorização para nova execução.
+
+### 2026-11-29 · @opencode · M0-08
 - Tentativa de aplicar K_OFF falhou com `EINVAL (22)` em `KDSKBMODE`. O sudo e a leitura (`kbd_mode_before=3`) funcionaram; o erro era do helper ctypes, que passava o modo por ponteiro em vez de por valor. Corrigido o `ioctl` para passar `c_void_p(value)` no registro `arg`. Nenhum DRM/VT foi aberto nesta tentativa (launcher abortou antes do runner) e nenhuma nova execução foi feita pelo agente.
 
 ### 2026-11-29 · @opencode · M0-08

@@ -21,7 +21,7 @@ Variáveis:
   FW_TESTCLIENT_BIN   Cliente de teste (padrão: target/debug/fw-testclient).
   FW_SHELL_HOST_BIN   Host do shell (padrão: target/debug/fw-shell-host).
 
-Segurança: só execute em TTY com watchdog e Ctrl+Alt+Shift+Esc ou acesso SSH ativos.
+Segurança: só execute em TTY com watchdog e Super+Shift+E ou acesso SSH ativos.
 EOF
 }
 

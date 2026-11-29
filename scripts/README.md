@@ -44,7 +44,7 @@ Sem outra máquina, use a sonda local:
 scripts/test-m0-08-tty.sh --local-shortcut 2
 ```
 
-Ela não usa SSH: ao ver a tela verde, pressione fisicamente `Ctrl+Alt+Shift+Esc`. Isso atende à regra de segurança com atalho físico + watchdog; se você não pressionar, o watchdog encerra e restaura o VT de origem. O modo local ainda é uma sonda de **uma sessão**, não o aceite completo. A sonda `--restore-probe` continua disponível quando houver SSH para este mesmo host.
+Ela não usa SSH: ao ver a tela verde, pressione fisicamente `Super+Shift+E`. Isso atende à regra de segurança com atalho físico + watchdog; se você não pressionar, o watchdog encerra e restaura o VT de origem. O modo local ainda é uma sonda de **uma sessão**, não o aceite completo. A sonda `--restore-probe` continua disponível quando houver SSH para este mesmo host.
 
 O launcher compila só os binários necessários, valida a restauração de VT antes de abrir DRM, aplica timeout e gera um pacote de feedback mesmo em falha. No modo `--restore-probe`, autentica e reutiliza SSH; no modo `--local-shortcut`, não usa SSH e exige o atalho físico. Ele usa modelo `mktemp` portátil, valida o limite do `ControlPath`, cria o socket de controle do compositor nesse mesmo diretório curto (caminhos acima de 107 bytes estouram `SUN_LEN` e impedem o DRM de abrir) e não roda fora de uma TTY física. A sonda exige frame do cliente correlacionado ao VBlank, saída confirmada (SSH ou atalho), snapshot antes do modeset, restauração explícita concluída sem `Failed to restore previous state` e sem o Drop atômico, liberação DRM/libseat e retorno ao VT de origem. O `fw-testclient` trata `EPIPE` no fechamento do compositor como saída normal, eliminando o ruído `Broken pipe` sem silenciar outras falhas. O runner agora captura as sessões GDM/greeter antes da sonda e observa 10s após o retorno ao VT (`FW_DRM_POST_OBSERVE_SECONDS`): se um greeter novo aparecer, a sonda falha em vez de escrever `result.txt`. Isso foi motivado por uma execução em que o GDM só apareceu alguns segundos depois do atalho. `FW_DRM_LIBSEAT_BACKEND=logind|seatd|builtin` força o backend da libseat (nunca use `auto`: não é nome válido e faz `Seat::open` falhar); sem a variável, o backend é auto-detectado. O strace ampliado (`ioctl,connect,openat`) é o padrão da sonda e grava `<caso>.strace` por sessão; `FW_DRM_STRACE=0` desliga. O `libseat_backend` do `build.log` mostra `unset` quando não há backend forçado.
 
@@ -99,7 +99,7 @@ scripts/hw-test.sh
 
 O destino SSH precisa alcançar o mesmo host e checkout. O runner valida SSH e faz round-trip de VT antes de abrir DRM, exige um buffer do cliente confirmado no VBlank do mesmo frame ID, mantém watchdog independente e restaura o VT inclusive no timeout. Um SKIP ou a regressão winit não valida DRM/libinput físico.
 
-**Segurança obrigatória:** antes de uma sessão TTY, mantenha acesso SSH de outra máquina ou o atalho `Ctrl+Alt+Shift+Esc` e watchdog ativos. O runner não substitui essas proteções. Preferir compositor aninhado para testes que não exigem DRM.
+**Segurança obrigatória:** antes de uma sessão TTY, mantenha acesso SSH de outra máquina ou o atalho `Super+Shift+E` e watchdog ativos. O runner não substitui essas proteções. Preferir compositor aninhado para testes que não exigem DRM.
 
 ## `conformance.sh`
 Runner para clientes de conformidade em `tests/conformance/*.sh`. Cada caso controla o compositor e os clientes necessários usando `FW_COMPOSITOR_BIN` e `FW_TESTCLIENT_BIN`. Assim como no hardware, há timeout e evidência por caso.

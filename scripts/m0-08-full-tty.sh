@@ -63,7 +63,7 @@ fi
 printf '\nEnsaio completo M0-08 — TTY %s, restauração VT%s, SSH %s\n' \
   "$TTY_DEVICE" "$RESTORE_VT" "$SSH_TARGET"
 printf 'Backend libseat: logind (forçado). Strace ampliado é o padrão.\n'
-printf 'Na 1ª tela verde: aguarde ~2s e pressione APENAS Ctrl+Alt+Shift+Esc.\n'
+printf 'Na 1ª tela verde: aguarde ~2s e pressione APENAS Super+Shift+E.\n'
 printf 'Não troque de VT manualmente: são três sessões consecutivas, sem retorno ao GNOME.\n'
 read -r -p 'Digite SIM para iniciar as três sessões: ' confirm
 [[ "$confirm" == "SIM" ]] || { echo "cancelado; nada foi executado" >&2; exit 1; }

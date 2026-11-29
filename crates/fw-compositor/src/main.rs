@@ -39,7 +39,7 @@ struct Options {
 
 fn usage() {
     println!(
-        "fw-compositor (spikes M0-04/M0-08)\n\nUso:\n  fw-compositor [--backend winit|drm] [--control-socket <caminho>] [--command <programa> [argumentos...]]\n\nO backend padrão é winit. O backend DRM exige uma TTY ativa, libseat, GBM/KMS e libinput. O socket Unix aceita o datagrama `stop` para encerramento remoto. Ctrl+Alt+Shift+Esc encerra localmente sem repassar o atalho ao cliente."
+        "fw-compositor (spikes M0-04/M0-08)\n\nUso:\n  fw-compositor [--backend winit|drm] [--control-socket <caminho>] [--command <programa> [argumentos...]]\n\nO backend padrão é winit. O backend DRM exige uma TTY ativa, libseat, GBM/KMS e libinput. O socket Unix aceita o datagrama `stop` para encerramento remoto. Super+Shift+E encerra localmente sem repassar o atalho ao cliente."
     );
 }
 

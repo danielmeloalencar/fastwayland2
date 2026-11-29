@@ -13,7 +13,7 @@ Ensaio completo (3 sessões) exige DUPLA confirmação:
   FW_DRM_TTY_FULL=1 scripts/test-m0-08-tty.sh --full [usuario@IP] [VT-do-desktop]
   Recomendado: FW_DRM_LIBSEAT_BACKEND=logind FW_DRM_TTY_FULL=1 ... --full ...
 
-  --local-shortcut  sem SSH: ao ver a tela verde, pressione Ctrl+Alt+Shift+Esc.
+  --local-shortcut  sem SSH: ao ver a tela verde, pressione Super+Shift+E.
   --restore-probe   encerra automaticamente por SSH; exige destino neste host.
   --full            modo completo; não funciona sem FW_DRM_TTY_FULL=1.
 
@@ -74,7 +74,7 @@ Este launcher só pode ser executado em uma TTY física livre.
 1. Pressione Ctrl+Alt+F3 e faça login.
 2. Vá até o repositório e execute, por exemplo:
    scripts/test-m0-08-tty.sh --local-shortcut 2
-   (sem outra máquina: pressione Ctrl+Alt+Shift+Esc ao ver a tela verde)
+   (sem outra máquina: pressione Super+Shift+E ao ver a tela verde)
    ou, se houver SSH, --restore-probe usuario@IP-deste-computador 2
    Modo completo: FW_DRM_TTY_FULL=1 ... --full usuario@IP 2
 Use --help para mais detalhes. Nada foi alterado nem nenhum VT foi trocado.
@@ -93,7 +93,6 @@ SSH_TARGET=''
 SSH_CONTROL_DIR=''
 SSH_CONTROL_PATH=''
 SSH_MASTER_STARTED=0
-KBD_ORIGINAL=''
 if [[ "$MODE" == "local-shortcut" ]]; then
   RESTORE_VT="${1:-${FW_DRM_RESTORE_VT:-2}}"
 else
@@ -169,19 +168,10 @@ stop_ssh_master() {
   fi
 }
 
-restore_kbd() {
-  if [[ -n "$KBD_ORIGINAL" ]]; then
-    sudo -n python3 "$ROOT/scripts/m0-08-kbdmode.py" set "$KBD_ORIGINAL" \
-      >"$RUN_DIR/kbd-restore.log" 2>&1 || true
-    KBD_ORIGINAL=''
-  fi
-}
-
 finalize() {
   local status=$?
   trap - EXIT INT TERM
   set +e
-  restore_kbd
   stop_ssh_master
   [[ "$status" -ne 0 || -f "$RESULT" ]] || status=1
   tar -czf "$ARCHIVE" -C "$RUN_ROOT" "$RUN_ID" || status=1
@@ -227,7 +217,7 @@ if [[ "$MODE" == "local-shortcut" ]]; then
   cat <<EOF
 
 Modo local: sem SSH e sem outra máquina. A saída de emergência é o atalho
-físico Ctrl+Alt+Shift+Esc; o watchdog independente restaurará o VT $RESTORE_VT
+físico Super+Shift+E; o watchdog independente restaurará o VT $RESTORE_VT
 se você não pressionar. Nenhum DRM foi aberto e nenhum VT foi trocado ainda.
 EOF
 else
@@ -259,7 +249,7 @@ if [[ "$MODE" == "full" ]]; then
 
 MODO COMPLETO começa em 5 segundos: TRÊS sessões consecutivas no VT de teste.
 Ctrl+C cancela antes de abrir DRM. Na 1ª tela verde, aguarde ~2s e pressione
-APENAS Ctrl+Alt+Shift+Esc. Não troque de VT manualmente, mesmo se apagarem.
+APENAS Super+Shift+E. Não troque de VT manualmente, mesmo se apagarem.
 Nas próximas duas sessões não toque nada: SSH e watchdog encerram automaticamente.
 Não há retorno ao GNOME entre sessões; VT2 é restaurado uma única vez no final.
 Se algo falhar, pare e envie os logs.
@@ -269,7 +259,7 @@ elif [[ "$MODE" == "local-shortcut" ]]; then
 
 A sonda local começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
 - Haverá UMA única tela verde por cerca de ${FW_DRM_PROBE_VISIBLE_SECONDS:-3}s.
-- Ao vê-la, pressione fisicamente Ctrl+Alt+Shift+Esc. Não use o mouse nem troque de VT.
+- Ao vê-la, pressione fisicamente Super+Shift+E. Não use o mouse nem troque de VT.
 - Se você não pressionar, o watchdog de ${FW_DRM_WATCHDOG_SECONDS:-10}s encerrará
   e restaurará o VT $RESTORE_VT como contingência.
 - Aguarde a mensagem final antes de voltar ao desktop.
@@ -286,24 +276,6 @@ A sonda real começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
 EOF
 fi
 sleep 5
-
-# Modos que usam atalho físico precisam K_OFF: sem isso o console do kernel
-# também vê Ctrl+Alt+Shift+Esc e o logind interpreta como SAK, iniciando o GDM.
-if [[ "$MODE" == "full" || "$MODE" == "local-shortcut" ]]; then
-  command -v sudo >/dev/null || { echo "sudo ausente (necessário para K_OFF)" >&2; exit 1; }
-  command -v python3 >/dev/null || { echo "python3 ausente (necessário para K_OFF)" >&2; exit 1; }
-  sudo -v || { echo "sudo interativo falhou; K_OFF não aplicado" >&2; exit 1; }
-  KBD_ORIGINAL="$(sudo python3 "$ROOT/scripts/m0-08-kbdmode.py" get)" || {
-    echo "não foi possível ler o modo de teclado do console" >&2
-    exit 1
-  }
-  printf 'kbd_mode_before=%s\n' "$KBD_ORIGINAL" | tee "$RUN_DIR/kbd-mode.txt"
-  sudo python3 "$ROOT/scripts/m0-08-kbdmode.py" off \
-    >>"$RUN_DIR/kbd-mode.txt" 2>&1 || {
-      echo "não foi possível aplicar K_OFF" >&2
-      exit 1
-    }
-fi
 
 set +e
 RUNNER_ENV=(

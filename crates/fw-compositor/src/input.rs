@@ -16,7 +16,9 @@ use smithay::{
 use crate::Compositor;
 
 fn is_emergency_shortcut(modifiers: &ModifiersState, keysym: Keysym) -> bool {
-    modifiers.ctrl && modifiers.alt && modifiers.shift && keysym == keysyms::KEY_Escape.into()
+    // Super+Shift+E. Diferente de Ctrl+Alt+Shift+Esc, esta combinação não é
+    // uma Secure Attention Key do console do kernel.
+    modifiers.logo && modifiers.shift && keysym == keysyms::KEY_E.into()
 }
 
 impl Compositor {
@@ -41,7 +43,7 @@ impl Compositor {
                     event.time_msec(),
                     |state, modifiers, keysym| {
                         if pressed && is_emergency_shortcut(modifiers, keysym.modified_sym()) {
-                            tracing::info!("atalho de emergência Ctrl+Alt+Shift+Esc recebido");
+                            tracing::info!("atalho de emergência Super+Shift+E recebido");
                             state.loop_signal.stop();
                             FilterResult::Intercept(())
                         } else {
@@ -214,27 +216,35 @@ mod tests {
     use super::is_emergency_shortcut;
 
     #[test]
-    fn emergency_shortcut_requires_all_modifiers_and_escape() {
+    fn emergency_shortcut_requires_super_shift_and_e() {
         let modifiers = ModifiersState {
-            ctrl: true,
-            alt: true,
+            logo: true,
             shift: true,
             ..Default::default()
         };
-        assert!(is_emergency_shortcut(
-            &modifiers,
-            keysyms::KEY_Escape.into()
-        ));
+        assert!(is_emergency_shortcut(&modifiers, keysyms::KEY_E.into()));
+        assert!(!is_emergency_shortcut(&modifiers, keysyms::KEY_R.into()));
         assert!(!is_emergency_shortcut(
-            &modifiers,
-            keysyms::KEY_Return.into()
+            &ModifiersState {
+                logo: false,
+                ..modifiers
+            },
+            keysyms::KEY_E.into()
         ));
         assert!(!is_emergency_shortcut(
             &ModifiersState {
                 shift: false,
                 ..modifiers
             },
-            keysyms::KEY_Escape.into()
+            keysyms::KEY_E.into()
         ));
+        // O atalho antigo não deve mais encerrar o compositor.
+        let old = ModifiersState {
+            ctrl: true,
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert!(!is_emergency_shortcut(&old, keysyms::KEY_Escape.into()));
     }
 }
