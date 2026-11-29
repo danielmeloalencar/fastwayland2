@@ -17,7 +17,8 @@ use smithay::{
             gles::GlesRenderer, Bind,
         },
         session::{libseat::LibSeatSession, Event as SessionEvent, Session},
-        udev, SwapBuffersError,
+        udev::{self, UdevBackend, UdevEvent},
+        SwapBuffersError,
     },
     desktop::Window,
     output::{Mode, Output, PhysicalProperties, Subpixel},
@@ -110,6 +111,28 @@ fn libseat_backend() -> String {
     std::env::var("LIBSEAT_BACKEND").unwrap_or_else(|_| "auto".to_string())
 }
 
+/// Output gerenciado pelo backend, com o global para poder removê-lo no hotplug.
+pub struct ManagedOutput {
+    name: String,
+    output: Output,
+    global: smithay::reexports::wayland_server::backend::GlobalId,
+}
+
+/// Diferença de outputs entre duas varreduras, mantida pura para testes.
+fn output_changes(current: &[String], found: &[String]) -> (Vec<usize>, Vec<usize>) {
+    let removed = current
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| (!found.contains(name)).then_some(index))
+        .collect();
+    let added = found
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| (!current.contains(name)).then_some(index))
+        .collect();
+    (removed, added)
+}
+
 pub struct DrmBackend {
     session: LibSeatSession,
     input: Libinput,
@@ -118,6 +141,8 @@ pub struct DrmBackend {
     surface: BufferedSurface,
     renderer: GlesRenderer,
     output: Output,
+    /// Todos os outputs conectados no início; o primeiro é o alvo de scanout.
+    managed_outputs: Vec<ManagedOutput>,
     damage_tracker: OutputDamageTracker,
     crtc: crtc::Handle,
     submitted_frames: u64,
@@ -438,14 +463,30 @@ impl KmsRestoreState {
     }
 }
 
+#[derive(Clone, Debug)]
 struct OutputSelection {
     connector: connector::Info,
     crtc: crtc::Handle,
     mode: DrmMode,
+    /// Posição lógica do output no espaço do compositor.
+    location: (i32, i32),
 }
 
-fn select_output(device: &DrmDevice) -> Result<OutputSelection, Box<dyn Error>> {
+/// Distribui os outputs lado a lado a partir da origem, na ordem em que
+/// aparecem. Mantido puro para ser testável sem hardware.
+fn output_location(index: usize, widths: &[(i32, i32)]) -> (i32, i32) {
+    let x = widths
+        .iter()
+        .take(index)
+        .map(|(width, _)| *width)
+        .sum::<i32>();
+    (x, 0)
+}
+
+fn select_outputs(device: &DrmDevice) -> Result<Vec<OutputSelection>, Box<dyn Error>> {
     let resources = device.resource_handles()?;
+    let mut selections = Vec::new();
+    let mut used_crtcs: Vec<crtc::Handle> = Vec::new();
     for connector_handle in resources.connectors() {
         let connector = match device.get_connector(*connector_handle, false) {
             Ok(connector) => connector,
@@ -465,27 +506,38 @@ fn select_output(device: &DrmDevice) -> Result<OutputSelection, Box<dyn Error>> 
             .current_encoder()
             .and_then(|encoder| device.get_encoder(encoder).ok())
             .and_then(|encoder| encoder.crtc());
-        let crtc = if let Some(crtc) = current_crtc {
-            Some(crtc)
-        } else {
+        let crtc = current_crtc.or_else(|| {
             connector.encoders().iter().find_map(|encoder| {
                 device.get_encoder(*encoder).ok().and_then(|encoder| {
                     resources
                         .filter_crtcs(encoder.possible_crtcs())
-                        .first()
+                        .iter()
+                        .find(|candidate| !used_crtcs.contains(candidate))
                         .copied()
                 })
             })
+        });
+        let Some(crtc) = crtc else {
+            tracing::warn!(connector = %connector, "sem CRTC livre para o conector");
+            continue;
         };
-        if let Some(crtc) = crtc {
-            return Ok(OutputSelection {
-                connector,
-                crtc,
-                mode,
-            });
+        if used_crtcs.contains(&crtc) {
+            continue;
         }
+        used_crtcs.push(crtc);
+        let (width, _) = mode.size();
+        let location = output_location(selections.len(), &[(i32::from(width), 0)]);
+        selections.push(OutputSelection {
+            connector,
+            crtc,
+            mode,
+            location,
+        });
     }
-    Err("nenhum conector DRM conectado com modo e CRTC compatíveis".into())
+    if selections.is_empty() {
+        return Err("nenhum conector DRM conectado com modo e CRTC compatíveis".into());
+    }
+    Ok(selections)
 }
 
 fn drm_path(session: &LibSeatSession) -> Result<PathBuf, Box<dyn Error>> {
@@ -530,36 +582,48 @@ pub fn init_drm(
         );
     })?;
     let (mut device, device_notifier) = DrmDevice::new(drm_fd, true)?;
-    let selection = select_output(&device)?;
+    let selections = select_outputs(&device)?;
+    let selection = selections.first().ok_or("nenhum output DRM selecionado")?;
     let connector_name = selection.connector.to_string();
-    let physical_size = selection
-        .connector
-        .size()
-        .map(|(width, height)| (width as i32, height as i32))
-        .unwrap_or((0, 0));
+    let mut managed_outputs = Vec::new();
+    for selected in &selections {
+        let physical_size = selected
+            .connector
+            .size()
+            .map(|(width, height)| (width as i32, height as i32))
+            .unwrap_or((0, 0));
+        let (mode_width, mode_height) = selected.mode.size();
+        let mode = Mode {
+            size: (i32::from(mode_width), i32::from(mode_height)).into(),
+            refresh: (selected.mode.vrefresh() * 1000) as i32,
+        };
+        let output = Output::new(
+            selected.connector.to_string(),
+            PhysicalProperties {
+                size: physical_size.into(),
+                subpixel: Subpixel::Unknown,
+                make: "fast-wayland".into(),
+                model: "DRM/KMS".into(),
+            },
+        );
+        let global = output.create_global::<Compositor>(&data.display_handle);
+        output.change_current_state(
+            Some(mode),
+            Some(Transform::Normal),
+            None,
+            Some((0, 0).into()),
+        );
+        output.set_preferred(mode);
+        data.state.space.map_output(&output, selected.location);
+        managed_outputs.push(ManagedOutput {
+            name: selected.connector.to_string(),
+            output,
+            global,
+        });
+    }
     let (width, height) = selection.mode.size();
-    let mode = Mode {
-        size: (i32::from(width), i32::from(height)).into(),
-        refresh: (selection.mode.vrefresh() * 1000) as i32,
-    };
-    let output = Output::new(
-        connector_name.clone(),
-        PhysicalProperties {
-            size: physical_size.into(),
-            subpixel: Subpixel::Unknown,
-            make: "fast-wayland".into(),
-            model: "DRM/KMS".into(),
-        },
-    );
-    let _global = output.create_global::<Compositor>(&data.display_handle);
-    output.change_current_state(
-        Some(mode),
-        Some(Transform::Normal),
-        None,
-        Some((0, 0).into()),
-    );
-    output.set_preferred(mode);
-    data.state.space.map_output(&output, (0, 0));
+    let output = managed_outputs[0].output.clone();
+    tracing::info!(outputs = managed_outputs.len(), "outputs DRM mapeados");
 
     let drm_surface: DrmSurface = device.create_surface(
         selection.crtc,
@@ -598,6 +662,7 @@ pub fn init_drm(
         surface,
         renderer,
         output,
+        managed_outputs,
         damage_tracker,
         crtc: selection.crtc,
         submitted_frames: 0,
@@ -634,6 +699,83 @@ pub fn init_drm(
             }
         },
     )?;
+
+    // Hotplug: o notificador udev avisa quando um conector/dispositivo muda.
+    // A varredura é repetida e os globals de output são reconciliados; uma
+    // falha na varredura é registrada e nunca derruba o compositor.
+    let udev = match UdevBackend::new(
+        backend
+            .borrow()
+            .as_ref()
+            .map(|entry| entry.session.seat())
+            .unwrap_or_default(),
+    ) {
+        Ok(udev) => udev,
+        Err(error) => {
+            tracing::warn!(%error, "monitor udev indisponível; hotplug desativado");
+            return Ok(());
+        }
+    };
+    let hotplug_backend = Rc::clone(&backend);
+    if let Err(error) = event_loop.handle().insert_source(udev, move |event, _, data| {
+        let reason = match event {
+            UdevEvent::Added { path, .. } => format!("udev adicionou {}", path.display()),
+            UdevEvent::Changed { device_id } => format!("udev alterou {device_id}"),
+            UdevEvent::Removed { device_id } => format!("udev removeu {device_id}"),
+        };
+        let mut slot = hotplug_backend.borrow_mut();
+        let Some(managed) = slot.as_mut() else {
+            return;
+        };
+        let found = match select_outputs(&managed.device) {
+            Ok(selections) => selections,
+            Err(error) => {
+                tracing::warn!(%error, %reason, "varredura de hotplug falhou; estado preservado");
+                return;
+            }
+        };
+        let current: Vec<String> = managed.managed_outputs.iter().map(|entry| entry.name.clone()).collect();
+        let found_names: Vec<String> = found.iter().map(|entry| entry.connector.to_string()).collect();
+        let (removed, added) = output_changes(&current, &found_names);
+        for index in removed.into_iter().rev() {
+            let entry = managed.managed_outputs.remove(index);
+            data.state
+                .display_handle
+                .remove_global::<crate::Compositor>(entry.global);
+            data.state.space.unmap_output(&entry.output);
+            tracing::info!(output = entry.name, %reason, "output removido no hotplug");
+        }
+        for index in added {
+            let selected = &found[index];
+            let (mode_width, mode_height) = selected.mode.size();
+            let mode = Mode {
+                size: (i32::from(mode_width), i32::from(mode_height)).into(),
+                refresh: (selected.mode.vrefresh() * 1000) as i32,
+            };
+            let output = Output::new(
+                selected.connector.to_string(),
+                PhysicalProperties {
+                    size: (0, 0).into(),
+                    subpixel: Subpixel::Unknown,
+                    make: "fast-wayland".into(),
+                    model: "DRM/KMS".into(),
+                },
+            );
+            let global = output.create_global::<Compositor>(&data.display_handle);
+            output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
+            output.set_preferred(mode);
+            data.state.space.map_output(&output, selected.location);
+            managed.managed_outputs.push(ManagedOutput {
+                name: selected.connector.to_string(),
+                output,
+                global,
+            });
+            tracing::info!(output = %selected.connector, %reason, "output adicionado no hotplug");
+        }
+        data.state.send_snapshot();
+    }) {
+        tracing::warn!(%error, "falha ao registrar monitor udev de hotplug");
+    }
 
     let session_backend = Rc::clone(&backend);
     event_loop
@@ -727,6 +869,25 @@ mod tests {
     use super::{errno_of, error_chain, is_temporary_drm_error};
     use smithay::backend::{drm::DrmError, SwapBuffersError};
     use std::io::{self, ErrorKind};
+
+    #[test]
+    fn outputs_sao_distribuidos_lado_a_lado() {
+        use super::output_location;
+        assert_eq!(output_location(0, &[(1920, 1080), (1280, 800)]), (0, 0));
+        assert_eq!(output_location(1, &[(1920, 1080), (1280, 800)]), (1920, 0));
+        assert_eq!(output_location(2, &[(1920, 1080), (1280, 800)]), (3200, 0));
+    }
+
+    #[test]
+    fn hotplug_reconcilia_sem_panico() {
+        use super::output_changes;
+        let current = ["HDMI-A-1".to_string(), "DP-1".to_string()];
+        let found = ["DP-1".to_string(), "DP-2".to_string()];
+        assert_eq!(output_changes(&current, &found), (vec![0], vec![1]));
+        assert_eq!(output_changes(&current, &current), (vec![], vec![]));
+        let empty: Vec<String> = Vec::new();
+        assert_eq!(output_changes(&empty, &found), (vec![], vec![0, 1]));
+    }
 
     #[test]
     fn perda_de_master_e_dispositivo_inativo_sao_temporarios() {

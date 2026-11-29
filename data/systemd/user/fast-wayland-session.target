@@ -1,0 +1,11 @@
+[Unit]
+# Sessão gráfica do fast-wayland. xdg-desktop-portal 1.22 exige
+# graphical-session.target ativo; um compositor iniciado por TTY não tem
+# quem suba esse target, então o target do desktop faz o bindings por nós.
+Description=fast-wayland compositor session
+BindsTo=graphical-session.target
+Wants=graphical-session-pre.target
+After=graphical-session-pre.target
+
+[Install]
+WantedBy=fast-wayland-session.target

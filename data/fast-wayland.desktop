@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=fast-wayland
+Comment=Wayland compositor with a web desktop
+Exec=fw run
+TryExec=fw
+Type=Application
+DesktopNames=fast-wayland
