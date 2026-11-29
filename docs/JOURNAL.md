@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · M1-09 em andamento (aguarda ensaio TTY)
+- Parte automatizável concluída: `data/fast-wayland.desktop` e `data/systemd/user/fast-wayland-session.target` (BindsTo=graphical-session.target para portais), `select_outputs` com CRTCs distintos e posições lógicas lado a lado, todos os outputs anunciados via `wl_output`, e observador udev que reescaneia e reconcilia globals/outputs em `Added/Changed/Removed` sem pânico. Testes puros de layout/reconciliação e `scripts/check.sh` verdes.
+- **Parado aqui:** o aceite exige sessão real no display manager e hotplug sem crash em TTY, com presença humana e saídas de emergência. O usuário disse que estará presente para testar. Comando: `FW_DRM_LIBSEAT_BACKEND=logind FW_DRM_TTY_FULL=1 scripts/m0-08-full-tty.sh <usuario@IP> <VT-do-desktop>` (ou o fluxo guiado `scripts/test-m0-08-tty.sh --full`).
+- Limitação declarada: só o primeiro output tem scanout ativo neste marco; os demais são anunciados ao `Space`/clientes, mas ainda sem buffer próprio.
+
 ### 2026-11-29 · @opencode · done M1-10
 - `examples/win11` nasceu como cópia integral do north-star (16 arquivos) e virou pacote do workspace com typecheck/test/build Vite. O build gera `bundle/index.html` único para `fw://` com CSP restritiva; papel de parede é gradiente CSS (sem assets Microsoft) e o identificador do desktop é próprio.
 - Três falhas reais encontradas no ensaio e corrigidas: `$'` do JS minificado corrompia o bundle via `String.replace` (agora função de substituição); o Vite 8 emite o script no `<head>` e ele rodava antes de `document.body` existir (movido para o fim do `<body>`); e **`Shell.mount` era um stub no SDK** que nunca renderizava a árvore — implementado com `react-dom/client` em `#fw-root`. Seguindo AGENTS.md, corrigimos o SDK em vez de contornar no exemplo.
