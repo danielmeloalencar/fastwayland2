@@ -59,6 +59,26 @@ fn usage() {
     );
 }
 
+/// Cor do cliente de teste. `FW_TESTCLIENT_COLOR=rrggbb` permite diferenciar
+/// visualmente sessões consecutivas do ensaio de DRM (verde → magenta).
+fn test_color() -> [u8; 4] {
+    let Some(raw) = std::env::var_os("FW_TESTCLIENT_COLOR") else {
+        return [0x30, 0xff, 0x30, 0xff];
+    };
+    let raw = raw.to_string_lossy();
+    let raw = raw.trim_start_matches('#');
+    if raw.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&raw[0..2], 16),
+            u8::from_str_radix(&raw[2..4], 16),
+            u8::from_str_radix(&raw[4..6], 16),
+        ) {
+            return [r, g, b, 0xff];
+        }
+    }
+    [0x30, 0xff, 0x30, 0xff]
+}
+
 fn options() -> Result<Option<SurfaceSpec>, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args
@@ -71,7 +91,7 @@ fn options() -> Result<Option<SurfaceSpec>, String> {
     let solid = SurfaceSpec {
         width: 1280,
         height: 800,
-        color: [0x30, 0xff, 0x30, 0xff],
+        color: test_color(),
         app_id: "dev.fast_wayland.TestSolid",
         title: "fast-wayland solid client",
         fullscreen: true,

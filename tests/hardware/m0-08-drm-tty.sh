@@ -392,7 +392,11 @@ start_case() {
   local log="$EVIDENCE/$name.log"
   rm -f "$CURRENT_CONTROL"
   : >"$log"
-  local -a trace=() backend_env=()
+  local -a trace=() backend_env=() client_env=()
+  # Terceira sessão em magenta: impossível confundir com a segunda verde.
+  if [[ "$name" == "watchdog" ]]; then
+    client_env+=("FW_TESTCLIENT_COLOR=ff30ff")
+  fi
   if [[ "${FW_DRM_STRACE:-1}" == "1" ]]; then
     command -v strace >/dev/null || { echo "strace solicitado mas ausente" >&2; return 1; }
     trace=(strace -f -yy -s 128 -e trace=ioctl,connect,openat -o "$EVIDENCE/$name.strace")
@@ -404,7 +408,7 @@ start_case() {
   if [[ -n "${LIBSEAT_BACKEND:-}" ]]; then
     backend_env+=("LIBSEAT_BACKEND=$LIBSEAT_BACKEND")
   fi
-  setsid env "${backend_env[@]}" \
+  setsid env "${backend_env[@]}" "${client_env[@]}" \
     RUST_LOG=fw_compositor=debug,smithay=info,smithay::backend::drm::device::atomic=debug,smithay::backend::session=debug,libseat=info \
     "${trace[@]}" "$BIN" --backend drm --control-socket "$CURRENT_CONTROL" \
     --command "$CLIENT" --solid >>"$log" 2>&1 &
@@ -676,7 +680,7 @@ fi
 # que o VT de teste continua ativo.
 run_ssh_case ssh
 
-printf '\nA terceira tela verde permanecerá por até %ss. Não pressione teclas nem troque de VT:\n' "$WATCHDOG_SECONDS"
+printf '\nA terceira sessão será MAGENTA e permanecerá por até %ss. Não pressione teclas nem troque de VT:\n' "$WATCHDOG_SECONDS"
 printf 'o watchdog a encerrará e restaurará o VT %s automaticamente.\n' "$RESTORE_VT"
 start_case watchdog
 wait_ready watchdog
