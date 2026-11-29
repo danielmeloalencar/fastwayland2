@@ -5,6 +5,8 @@
 //! desktop (snap/preview) intervenha. O grab é validado pelo serial do botão
 //! e pela correspondência de cliente, como exige o protocolo.
 
+use std::time::{Duration, Instant};
+
 use fw_ipc::messages::{Edge, Event, GrabKind, GrabPhase, Point as WirePoint};
 use smithay::{
     backend::input::ButtonState,
@@ -51,6 +53,8 @@ pub struct ClientDragGrab {
     /// (horizontal, vertical): redimensiona para esquerda/top quando true.
     edges: (bool, bool),
     cancelled: bool,
+    /// Último snapshot enviado durante o arrasto (ver `apply_motion`).
+    last_snapshot: Instant,
 }
 
 impl ClientDragGrab {
@@ -82,6 +86,7 @@ impl ClientDragGrab {
             start_size,
             edges,
             cancelled: false,
+            last_snapshot: Instant::now(),
         }
     }
 
@@ -122,7 +127,7 @@ impl ClientDragGrab {
         );
     }
 
-    fn apply_motion(&self, data: &mut Compositor, pointer: Point<f64, Logical>) {
+    fn apply_motion(&mut self, data: &mut Compositor, pointer: Point<f64, Logical>) {
         let delta = pointer - self.start_pointer;
         let Some(window) = mapped_window(&data.space, self.toplevel.wl_surface()) else {
             return;
@@ -163,8 +168,14 @@ impl ClientDragGrab {
         data.raise_shell();
         // O shell recorta o papel de parede e publica os buracos a partir do
         // snapshot. Sem reenviá-lo durante o movimento, o DOM fica com a
-        // geometria antiga até o fim do grab (recorte "fantasma").
-        data.send_snapshot();
+        // geometria antiga até o fim do grab (recorte "fantasma"). A referência
+        // envia a geometria a cada quadro e acumula o delta entre envios; aqui
+        // o mecanismo já moveu a janela, então basta publicar o estado a cada
+        // ~16 ms (um quadro) em vez de a cada evento bruto do ponteiro.
+        if self.last_snapshot.elapsed() >= Duration::from_millis(16) {
+            data.send_snapshot();
+            self.last_snapshot = Instant::now();
+        }
     }
 }
 
