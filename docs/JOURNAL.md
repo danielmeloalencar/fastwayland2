@@ -2,6 +2,20 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @kimi · M0-08
+- Terceira sonda real (`target/m0-08-tty/20261129T011308Z-57454/`) **passou**: o usuário viu o verde por 3s, voltou ao GNOME e confirmou mouse/teclado funcionais. O cliente apresentou 187 quadros no VBlank; a parada foi por SSH sem watchdog, com status `0`. Os CRTCs 72 e 91 e seus framebuffers/conectores foram restaurados explicitamente, sem `EINVAL` nem Drop atômico, e VT2 foi confirmado. `result.txt` contém `restore_probe=ok`.
+- O `Broken pipe` posterior ao marcador de encerramento ocorre no log compartilhado ao fechar a conexão e não alterou o status; fica registrado sem superinterpretação. A evidência cobre apenas a sonda SSH de uma sessão. A perda anterior de master na terceira sessão e o disparo real do watchdog continuam pendentes; M0-08 e o modo completo permanecem bloqueados. Nenhum novo ensaio foi executado pelo agente.
+
+### 2026-11-29 · @kimi · M0-08
+- Segunda sonda real (`target/m0-08-tty/20261129T003913Z-50265/`) abortou antes de cliente/modeset: o ioctl cru `acquire_master_lock()` recebeu `EPERM`. Não houve verde nem `result.txt`; VT2 foi restaurado e a restauração por `set_crtc` não foi exercitada.
+- A revisão externa do commit `380a5cb` estava correta sobre a contradição do runner commitado (marcador do Drop versus `pause()`), mas essa correção já existia no working tree executado e não explica a nova falha. `/tmp/opencode` funcionou; autenticação e preflight passaram.
+- A referência `crates/viewport/src/udev.rs` e o comentário de `DrmDeviceFd::new` no upstream 0.7 mostram que o ioctl inicial não deve ser pré-condição fatal: kernels novos concedem master automaticamente no primeiro modeset. A verificação fatal foi removida; frame/VBlank continua obrigatório. Nenhuma nova sonda real foi executada.
+
+### 2026-11-28 · @kimi · M0-08
+- Primeira sonda real (`target/m0-08-tty/20261128T232820Z-36453/`) **falhou**: cliente/VBlank e parada SSH sem watchdog passaram, mas o Drop do Smithay tentou restaurar KMS e recebeu `EINVAL`. Não há `result.txt`; status `0` do compositor não significa sucesso da sonda. O VT2 retornou e o usuário não relatou novo travamento, mas viu o GNOME reaparecer primeiro no HDMI e depois no DisplayPort primário.
+- O verde não foi percebido porque a parada ocorreu cerca de 39 ms após o primeiro callback do cliente (87 ms após o primeiro VBlank). A próxima sonda precisará manter a imagem por alguns segundos. O aviso inicial de DRM master continua sob diagnóstico; page flips posteriores funcionaram e não se infere causalidade para o erro de saída.
+- A causa estrutural do `EINVAL` é o Drop upstream 0.7 devolver propriedades legadas/imutáveis e framebuffer objects num commit atômico indivisível. A referência resolve isso no fork `atomic-exit-restore`; o pin `=0.7.0` foi mantido. Implementados master explícito e snapshot/restauração mínimos de CRTC/modo/framebuffer/conectores, com `pause()` somente depois de sucesso e erro de processo em falha. Compilação, clippy, testes, regressão winit e simulações passaram; nenhuma nova sonda real foi executada e a correção ainda não tem evidência de hardware.
+
 ### 2026-11-28 · @kimi · M0-08
 - Preparada a sonda `scripts/test-m0-08-tty.sh --restore-probe <destino> 2`: uma única sessão, parada automática por SSH, sem atalho físico e sem a terceira sessão que perdeu master. O runner exige frame/VBlank, parada SSH sem watchdog, tentativa de restauração KMS sem erro e retorno ao VT; `restore_probe=ok` não conclui M0-08.
 - O modo completo continua recusado no launcher e no runner. Sintaxe, recusa do modo completo, recusa fora de TTY, simulação da sonda e simulação das três sessões passaram. Nenhuma sonda real foi executada pelo agente; o próximo passo é o usuário rodar somente a sonda e devolver `target/m0-08-tty/latest.tar.gz`.

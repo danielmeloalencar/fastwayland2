@@ -24,10 +24,7 @@ use smithay::{
             timer::{TimeoutAction, Timer},
             EventLoop,
         },
-        drm::{
-            control::{connector, crtc, Device as ControlDevice, Mode as DrmMode},
-            BasicDevice,
-        },
+        drm::control::{connector, crtc, Device as ControlDevice, Mode as DrmMode},
         input::Libinput,
         rustix::fs::OFlags,
     },
@@ -231,26 +228,33 @@ impl KmsRestoreState {
             });
         }
         if crtcs.is_empty() {
-            return Err("nenhum CRTC/framebuffer anterior foi capturado; KMS não será alterado".into());
+            return Err(
+                "nenhum CRTC/framebuffer anterior foi capturado; KMS não será alterado".into(),
+            );
         }
-        tracing::info!(crtcs = crtcs.len(), "estado KMS anterior capturado antes do modeset");
+        tracing::info!(
+            crtcs = crtcs.len(),
+            "estado KMS anterior capturado antes do modeset"
+        );
         Ok(Self { crtcs })
     }
 
     fn restore(&self, device: &DrmDevice) -> Result<(), Box<dyn Error>> {
         for state in &self.crtcs {
-            device.set_crtc(
-                state.crtc,
-                Some(state.framebuffer),
-                state.position,
-                &state.connectors,
-                Some(state.mode),
-            ).map_err(|error| {
-                format!(
-                    "falha ao restaurar CRTC {:?}/framebuffer {:?}: {error}",
-                    state.crtc, state.framebuffer
+            device
+                .set_crtc(
+                    state.crtc,
+                    Some(state.framebuffer),
+                    state.position,
+                    &state.connectors,
+                    Some(state.mode),
                 )
-            })?;
+                .map_err(|error| {
+                    format!(
+                        "falha ao restaurar CRTC {:?}/framebuffer {:?}: {error}",
+                        state.crtc, state.framebuffer
+                    )
+                })?;
             tracing::info!(
                 crtc = ?state.crtc,
                 framebuffer = ?state.framebuffer,
@@ -341,9 +345,10 @@ pub fn init_drm(
     let mut session_for_open = session.clone();
     let fd = session_for_open.open(&path, OFlags::RDWR | OFlags::CLOEXEC)?;
     let drm_fd = DrmDeviceFd::new(DeviceFd::from(fd));
-    drm_fd
-        .acquire_master_lock()
-        .map_err(|error| format!("não foi possível adquirir DRM master antes do modeset: {error}"))?;
+    // Não transformar o ioctl inicial SET_MASTER em pré-condição fatal: no
+    // upstream 0.7 ele pode falhar mesmo quando o kernel concede master
+    // automaticamente no primeiro modeset. Os page flips/VBlanks verificados
+    // pelo runner são a evidência de que a sessão pode apresentar.
     let restore_state = KmsRestoreState::capture(&drm_fd)?;
     let (mut device, device_notifier) = DrmDevice::new(drm_fd, true)?;
     let selection = select_output(&device)?;

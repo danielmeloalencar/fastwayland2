@@ -9,7 +9,7 @@ Uso:
   scripts/test-m0-08-tty.sh --restore-probe [usuario@IP-deste-computador] [VT-do-desktop]
   scripts/test-m0-08-tty.sh [usuario@IP-deste-computador] [VT-do-desktop]
 
-Exemplo da sonda segura de uma sessão:
+Exemplo da sonda limitada de uma sessão:
   scripts/test-m0-08-tty.sh --restore-probe daniel@192.168.1.20 2
 
 Execute depois de entrar em uma TTY livre (por exemplo, Ctrl+Alt+F3).
@@ -161,7 +161,7 @@ echo "ssh_control_master=ok" | tee "$RUN_DIR/ssh-auth-ok.txt"
 cat <<EOF
 
 A sonda real começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
-- Haverá UMA única tela verde, encerrada automaticamente por SSH.
+- Haverá UMA única tela verde por cerca de 3s, encerrada automaticamente por SSH.
 - Não pressione teclas, não use o mouse e não alterne VTs manualmente.
 - O watchdog de ${FW_DRM_WATCHDOG_SECONDS:-10}s é a contingência.
 - O VT $RESTORE_VT será restaurado automaticamente; aguarde a mensagem final.

@@ -97,6 +97,11 @@ CURRENT_PID=''
 WATCHDOG_PID=''
 CURRENT_CONTROL=''
 WATCHDOG_SECONDS="${FW_DRM_WATCHDOG_SECONDS:-10}"
+PROBE_VISIBLE_SECONDS="${FW_DRM_PROBE_VISIBLE_SECONDS:-3}"
+[[ "$PROBE_VISIBLE_SECONDS" =~ ^[0-9]+$ ]] || {
+  echo "FW_DRM_PROBE_VISIBLE_SECONDS deve ser um inteiro não negativo" >&2
+  exit 2
+}
 
 activate_vt() {
   local vt="$1"
@@ -268,8 +273,16 @@ wait_exit() {
   CURRENT_PID=''
   echo "${name}_exit_status=$CASE_STATUS" >> "$EVIDENCE/progress.txt"
   [[ "$CASE_STATUS" -eq 0 ]] || { cat "$log" >&2; return 1; }
-  if ! grep -q 'Device still active, trying to restore previous state' "$log"; then
-    echo "compositor $name não comprovou a tentativa de restauração KMS no Drop" >&2
+  if ! grep -q 'estado KMS anterior capturado antes do modeset' "$log"; then
+    echo "compositor $name não capturou o estado KMS antes de modificar os conectores" >&2
+    return 1
+  fi
+  if ! grep -q 'estado KMS anterior restaurado explicitamente via CRTC/framebuffer' "$log"; then
+    echo "compositor $name não comprovou a restauração KMS explícita" >&2
+    return 1
+  fi
+  if grep -q 'Device still active, trying to restore previous state' "$log"; then
+    echo "compositor $name alcançou o Drop atômico inesperado após a restauração explícita" >&2
     return 1
   fi
   if grep -q 'Failed to restore previous state' "$log"; then
@@ -288,8 +301,18 @@ wait_exit() {
 
 run_ssh_case() {
   local name="$1"
+  local visible_seconds="${2:-0}"
   start_case "$name"
   wait_ready "$name"
+  if (( visible_seconds > 0 )); then
+    echo "${name}_visible_seconds=$visible_seconds" >> "$EVIDENCE/progress.txt"
+    sleep "$visible_seconds"
+    if ! kill -0 "$CURRENT_PID" 2>/dev/null; then
+      echo "compositor $name encerrou durante o período visível antes da parada SSH" >&2
+      cat "$EVIDENCE/$name.log" >&2
+      return 1
+    fi
+  fi
   "${SSH[@]}" "printf 'stop\\n' | socat - 'UNIX-SENDTO:$CURRENT_CONTROL'" >"$EVIDENCE/$name-ssh-stop.log" 2>&1
   wait_exit "$name"
   if ! grep -q 'encerramento remoto solicitado pelo socket de controle' "$EVIDENCE/$name.log"; then
@@ -308,17 +331,17 @@ printf 'tty=%s\ntest_vt=%s\nrestore_vt=%s\nssh_target=%s\n' \
 : > "$EVIDENCE/vt-restore.txt"
 
 if [[ "${FW_DRM_RESTORE_PROBE_ONLY:-0}" == "1" ]]; then
-  printf '\nSonda de restauração: UMA tela verde, parada automática por SSH.\n'
+  printf '\nSonda de restauração: UMA tela verde por %ss, depois parada automática por SSH.\n' "$PROBE_VISIBLE_SECONDS"
   printf 'Não pressione teclas nem troque de VT; o watchdog de contingência é %ss.\n' "$WATCHDOG_SECONDS"
   sleep 5
-  run_ssh_case restore-probe
+  run_ssh_case restore-probe "$PROBE_VISIBLE_SECONDS"
   restore_vt final
   {
     echo "restore_probe=ok"
     echo "real_client=fw-testclient --solid"
     echo "client_frame_matching_vblank=observado"
     echo "ssh_remote_stop=ok_sem_watchdog"
-    echo "kms_restore_attempt=observado"
+    echo "kms_restore=explicit_crtc_framebuffer_ok"
     echo "kms_restore_error=ausente"
     echo "vt_restore=ok"
     echo "scope=sonda de uma sessão; não é o aceite completo M0-08"
