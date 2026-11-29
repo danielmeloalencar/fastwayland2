@@ -563,6 +563,8 @@ dependencies = [
  "calloop 0.14.4",
  "fw-drm-sys",
  "fw-ipc",
+ "serde",
+ "serde_json",
  "smithay",
  "tracing",
  "tracing-subscriber",

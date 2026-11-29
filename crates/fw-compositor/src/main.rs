@@ -1,3 +1,4 @@
+mod config;
 mod control;
 mod drm;
 mod geometry;
@@ -14,6 +15,7 @@ use std::{
 };
 
 use calloop::signals::{Signal, Signals};
+use config::{BackendChoice, Config};
 use smithay::reexports::{
     calloop::EventLoop,
     wayland_server::{Display, DisplayHandle},
@@ -33,23 +35,25 @@ enum Backend {
 }
 
 struct Options {
-    backend: Backend,
+    backend: Option<Backend>,
     command: Option<Vec<String>>,
     control_socket: Option<PathBuf>,
+    config: Option<PathBuf>,
 }
 
 fn usage() {
     println!(
-        "fw-compositor (spikes M0-04/M0-08)\n\nUso:\n  fw-compositor [--backend winit|drm] [--control-socket <caminho>] [--command <programa> [argumentos...]]\n\nO backend padrão é winit. O backend DRM exige uma TTY ativa, libseat, GBM/KMS e libinput. O socket Unix aceita o datagrama `stop` para encerramento remoto. Super+Shift+E encerra localmente sem repassar o atalho ao cliente."
+        "fw-compositor — base do compositor fast-wayland (M1)\n\nUso:\n  fw-compositor [--backend winit|drm] [--config <arquivo.json>] [--control-socket <caminho>] [--command <programa> [argumentos...]]\n\nBackends: winit (padrão, aninhado/dev/CI) e drm (sessão real: TTY ativa, libseat/logind, GBM/KMS e libinput). A configuração vem de --config, $FW_CONFIG, $XDG_CONFIG_HOME/fast-wayland/config.json ou dos defaults; a CLI tem precedência. Opções: backend, seat_name, keyboard_repeat {{ delay, rate }}, control_socket. O socket Unix aceita `stop` para encerramento remoto. Super+Shift+E encerra localmente sem repassar o atalho ao cliente."
     );
 }
 
 fn options() -> Result<Option<Options>, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut options = Options {
-        backend: Backend::Winit,
+        backend: None,
         command: None,
         control_socket: std::env::var_os("FW_COMPOSITOR_CONTROL_SOCKET").map(PathBuf::from),
+        config: std::env::var_os("FW_CONFIG").map(PathBuf::from),
     };
     let mut index = 0;
     while index < args.len() {
@@ -62,11 +66,11 @@ fn options() -> Result<Option<Options>, String> {
                 let Some(backend) = args.get(index + 1) else {
                     return Err("--backend exige winit ou drm".into());
                 };
-                options.backend = match backend.as_str() {
+                options.backend = Some(match backend.as_str() {
                     "winit" => Backend::Winit,
                     "drm" => Backend::Drm,
                     _ => return Err(format!("backend desconhecido: {backend}")),
-                };
+                });
                 index += 2;
             }
             "--control-socket" => {
@@ -74,6 +78,13 @@ fn options() -> Result<Option<Options>, String> {
                     return Err("--control-socket exige um caminho".into());
                 };
                 options.control_socket = Some(PathBuf::from(path));
+                index += 2;
+            }
+            "--config" => {
+                let Some(path) = args.get(index + 1) else {
+                    return Err("--config exige um caminho".into());
+                };
+                options.config = Some(PathBuf::from(path));
                 index += 2;
             }
             "--command" => {
@@ -100,11 +111,25 @@ fn init_signals(event_loop: &mut EventLoop<CalloopData>) -> Result<(), Box<dyn E
     Ok(())
 }
 
+fn backend_choice(backend: Option<Backend>) -> Option<BackendChoice> {
+    backend.map(|backend| match backend {
+        Backend::Winit => BackendChoice::Winit,
+        Backend::Drm => BackendChoice::Drm,
+    })
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let Some(options) = options().inspect_err(|_| usage())? else {
         return Ok(());
     };
-
+    let config = Config::load(options.config.as_ref())?.with_overrides(
+        backend_choice(options.backend),
+        options.control_socket.clone(),
+    );
+    let backend = match config.backend {
+        BackendChoice::Winit => Backend::Winit,
+        BackendChoice::Drm => Backend::Drm,
+    };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -112,12 +137,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         )
         .try_init()
         .ok();
+    tracing::info!(
+        ?backend,
+        seat = %config.seat_name,
+        "configuração do compositor carregada"
+    );
 
     let mut event_loop: EventLoop<CalloopData> = EventLoop::try_new()?;
     init_signals(&mut event_loop)?;
     let display: Display<Compositor> = Display::new()?;
     let display_handle = display.handle();
-    let state = Compositor::new(&mut event_loop, display)?;
+    let state = Compositor::new(&mut event_loop, display, &config)?;
     let socket_name = state.socket_name.clone();
     let mut data = CalloopData {
         state,
@@ -125,11 +155,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         drm_backend: None,
     };
     data.state.init_geometry_ipc(&mut event_loop)?;
-    if let Some(path) = options.control_socket {
+    if let Some(path) = config.control_socket.clone() {
         control::init_control(&mut event_loop, path)?;
     }
 
-    match options.backend {
+    match backend {
         Backend::Winit => {
             winit::init_winit(&mut event_loop, &mut data)?;
             tracing::info!(socket = ?socket_name, "compositor winit pronto");
@@ -163,13 +193,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Derrubá-los aqui conclui a liberação antes da saída, em vez de deixar
     // recursos vivos até a finalização implícita do processo.
     drop(event_loop);
-    if matches!(options.backend, Backend::Drm) {
+    if matches!(backend, Backend::Drm) {
         tracing::info!(
             "recursos DRM/GBM/EGL e sessão libseat liberados após o Drop do dispositivo"
         );
     }
     run_result?;
     shutdown_result?;
-    tracing::info!(backend = ?options.backend, "compositor encerrado");
+    tracing::info!(?backend, "compositor encerrado");
     Ok(())
 }

@@ -26,7 +26,7 @@ use smithay::{
     },
 };
 
-use crate::{geometry::GeometryTransactions, CalloopData};
+use crate::{config::Config, geometry::GeometryTransactions, CalloopData};
 
 pub struct Compositor {
     pub start_time: std::time::Instant,
@@ -58,6 +58,7 @@ impl Compositor {
     pub fn new(
         event_loop: &mut EventLoop<CalloopData>,
         display: Display<Self>,
+        config: &Config,
     ) -> Result<Self, Box<dyn Error>> {
         let display_handle = display.handle();
         let compositor_state = CompositorState::new::<Self>(&display_handle);
@@ -75,8 +76,12 @@ impl Compositor {
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
         let mut seat_state = SeatState::new();
         let data_device_state = DataDeviceState::new::<Self>(&display_handle);
-        let mut seat = seat_state.new_wl_seat(&display_handle, "fast-wayland");
-        seat.add_keyboard(Default::default(), 200, 25)?;
+        let mut seat = seat_state.new_wl_seat(&display_handle, &config.seat_name);
+        seat.add_keyboard(
+            Default::default(),
+            config.keyboard_repeat.delay.into(),
+            config.keyboard_repeat.rate.into(),
+        )?;
         seat.add_pointer();
 
         let socket_name = Self::init_wayland_listener(display, event_loop)?;
