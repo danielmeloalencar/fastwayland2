@@ -25,7 +25,6 @@ ACTION="${1:-}"
 case "$ACTION" in
   start)
     command -v journalctl >/dev/null || { echo "journalctl ausente" >&2; exit 1; }
-    command -v setsid >/dev/null || { echo "setsid ausente" >&2; exit 1; }
     mkdir -p "$RUN_ROOT"
     RUN_DIR="$RUN_ROOT/$(date -u +%Y%m%dT%H%M%SZ)-$$"
     mkdir -p "$RUN_DIR"
@@ -41,12 +40,14 @@ case "$ACTION" in
     fi
     sudo_ok=1
     journal_cmd=(sudo -n "${journal_cmd[@]}")
-    setsid "${journal_cmd[@]}" > "$RUN_DIR/journal.log" 2>&1 &
+    # Sem setsid: o timestamp do sudo é por TTY. Em background comum o filho
+    # herda o TTY e `sudo -n` funciona; setsid quebraria essa associação.
+    "${journal_cmd[@]}" > "$RUN_DIR/journal.log" 2>&1 &
     journal_pid=$!
 
     sampler_pid=0
     if [[ "$sudo_ok" == "1" ]]; then
-      setsid sudo -n sh -c '
+      sudo -n sh -c '
         while sleep 0.2; do
           date +%s.%N
           printf "fgconsole="; fgconsole 2>&1 || true
@@ -99,7 +100,7 @@ case "$ACTION" in
     sampler_pid="$(awk -F= '$1 == "sampler_pid" { print $2 }' "$target/pids.txt")"
     for pid in "$journal_pid" "$sampler_pid"; do
       [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 1 ]] || continue
-      kill -TERM -- "-$pid" 2>/dev/null || true
+      kill -TERM "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
     done
     echo "monitor_stopped=ok dir=$target"
