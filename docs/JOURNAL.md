@@ -3,6 +3,11 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Sonda SSH instrumentada `target/m0-08-tty/20261129T033321Z-63068/` **passou**: `restore_probe=ok`, `exit_status=0`, cliente/VBlank correlacionados, 3s visíveis, parada por SSH sem watchdog, restauração explícita sem `EACCES` de modeset, VT2 restaurado, `session_stability=ok` após 10s e o usuário confirmou que o desktop permaneceu normal (sem GDM, sem lentidão/travamento de input).
+- `strace` confirma a separação dos dois `EPERM`: há exatamente **1** `DRM_IOCTL_SET_MASTER` com `EACCES` na abertura (`DrmDeviceFd::new` → `privileged=false`, esperado) e **0** `DROP_MASTER`; todos os `MODE_SETCRTC` (2) e `MODE_ATOMIC` (193) retornaram `0`. Isso valida a correção de teardown `restore(ativo) → pause() → drop(surface)`.
+- Backend da libseat continua **ambíguo**: `LIBSEAT_BACKEND=auto`, `/run/seatd.sock` existe e a linha `Seat opened with backend '...'` não apareceu no log capturado. O journal de `systemd-logind` e o debugfs `dri/*/clients` ficaram restritos ao usuário. Não houve nova execução com backend forçado nem ensaio completo; M0-08 permanece bloqueada no aceite das três saídas.
+
+### 2026-11-29 · @opencode · M0-08
 - Revisão confirmou que `device.pause()` já é incondicional no teardown (`restore` → `pause` → `drop(surface)` → `return result`), sem o gating antigo em `result.is_ok()`. Também confirmou que os opt-ins chegam ao compositor: launcher repassa `LIBSEAT_BACKEND`/`FW_DRM_STRACE` ao runner, e o runner usa `setsid env ... [strace ...] "$BIN"`. Com `strace`, `CURRENT_PID` continua sendo o líder do grupo (strace/setsid), então watchdog e cleanup usam o grupo correto.
 - Preparação extra para a sonda SSH autorizada: `build.log` registra `strace` e `libseat_backend`, `progress.txt` registra o wrapper, e o diagnóstico amostra `/sys/kernel/debug/dri/*/clients` e o journal de `systemd-logind` (quando o usuário tiver acesso). Autorizada uma execução `--restore-probe` com `FW_DRM_STRACE=1`; ensaio completo de três sessões segue bloqueado. Nenhum hardware foi tocado pelo agente.
 
