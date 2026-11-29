@@ -8,14 +8,46 @@ Abrir/fechar · Mover pela barra (CSD/SSD) · Redimensionar (bordas/cantos) · M
 ## Apps de referência
 | Classe | App (pacote Debian) | Decoração esperada | Status |
 |---|---|---|---|
-| GNOME/GTK4+libadwaita | gnome-text-editor, nautilus, gnome-calculator, gnome-control-center, gnome-system-monitor, loupe | CSD | M0-04: gnome-text-editor abrir/foco ✓; demais apps e comportamentos – |
-| GTK3 | mousepad, evince/papers, gimp, inkscape | CSD/SSD | – |
-| Qt6/Qt5 | kate, dolphin, vlc, qterminal, okular | SSD (xdg-decoration/KDE) ou CSD fallback | M0-04: kate abrir/foco ✓; demais apps e comportamentos – |
-| Navegadores | firefox-esr, chromium | CSD (com opção SSD) | – |
+| GNOME/GTK4+libadwaita | gnome-text-editor, nautilus, gnome-calculator, gnome-control-center, gnome-system-monitor, loupe | CSD | M0-04: gnome-text-editor abrir/foco ✓; M0-09: gnome-text-editor CSD, `set_window_geometry(61,55,1280,800)` ✓, estados no configure ✓, negociação só via KDE manager (sem objeto xdg-decoration); move/menu não observados por sobreposição de janelas –. **Nautilus:** janela mapeia em compositor com xdg-shell; ativação single-instance via D-Bus pode encaminhar para a sessão GNOME; requer gvfs/portais para funções completas (diagnóstico abaixo) –; demais apps – |
+| GTK3 | mousepad, evince/papers, gimp, inkscape | CSD/SSD | M0-09: evince CSD, `org_kde_kwin_server_decoration` com `request_mode(Client)` ✓, `set_window_geometry(26,23,600,600)` ✓, `move` e `show_window_menu` com serial/grab válidos ✓; quando forçamos `ServerSide`, GTK3 repete `request_mode` em loop (ver ADR-005) ✗ M0-09 (loop); mousepad/gimp/inkscape não instalados – |
+| Qt6/Qt5 | kate, dolphin, vlc, qterminal, okular | SSD (xdg-decoration/KDE) ou CSD fallback | M0-04: kate abrir/foco ✓; M0-09: kate anuncia `zxdg_toplevel_decoration_v1` ✓ e recebe `ServerSide` ✓, configure inicial enviado pelo compositor ✓; `WAYLAND_DEBUG` do kate ficou vazio, então geometria/insets e eventos de configure não foram medidos no cliente –; demais apps – |
+| Navegadores | firefox-esr, chromium/google-chrome | CSD (com opção SSD) | M0-09: google-chrome `zxdg_decoration_manager_v1` ✓, `request_mode(ClientSide)` ✓, `set_window_geometry(12,10,1026,755)` ✓, 9 eventos de configure ✓; move/menu não disparados na janela do navegador –; firefox-esr – |
 | Office | libreoffice (gtk3 / qt6 / kf6) | SSD/CSD | – |
 | Terminais/X11 | xterm, xeyes, xclock | X11 | – |
 | Mídia/jogos | mpv, glxgears, vkcube (XWayland e nativo), Steam (XWayland) | n/a / fullscreen | – |
 | Sandbox | apps Flatpak (security-context) | conforme app | – |
+
+## Matriz CSD/SSD medida no spike M0-09
+Evidência: `target/m0-09/final2/` (`matrix.md`, `result.txt`, logs `compositor-plain.log`, `gnome-text-editor.log`, `evince.log`, `kate.log`, `google-chrome.log`). Comando: `FW_SUITE_LOG_DIR=target/m0-09/final2 tests/hardware/m0-09-csd-ssd.sh`. O compositor roda aninhado (winit) com instrumentação opt-in `FW_CSD_SPIKE=1`; **não** é implementação de produção de decoração (M1-06/M1-07).
+
+| App | Negociação observada | Modo pedido pelo cliente | `set_window_geometry(x,y,w,h)` | Estados no configure | Pedidos recebidos pelo compositor | Erros de protocolo |
+|---|---|---|---|---|---|---|
+| GTK4 · gnome-text-editor | bind de `org_kde_kwin_server_decoration_manager`, sem objeto de decoração | — | `61, 55, 1280, 800` | `maximized` | — | 0 |
+| GTK3 · evince | cria `org_kde_kwin_server_decoration` | `Client` (repetido quando respondemos `Server`) | `26, 23, 600, 600` | `tiled_left`, `none` | `move` e `show_window_menu` (serial com grab e foco válidos) | 0 |
+| Qt6 · kate | cria `zxdg_toplevel_decoration_v1` | — (recebe `ServerSide`) | – (log do cliente vazio) | `maximized`, `tiled_left` enviados pelo compositor | — | 0 |
+| Chromium · google-chrome | cria `zxdg_toplevel_decoration_v1` | `ClientSide` | `12, 10, 1026, 755` | `maximized`, `tiled_left`, `none` | — | 0 |
+
+Marcadores agregados: `apps=4`, `decoration_xdg=2`, `decoration_kde=3`, `geometry=3`, `states=maximized,none,tiled_left`, `configure_events=16`, `requests=menu,move`, `protocol_errors=0`.
+
+### VS Code — alvo-âncora (M0-09, diagnóstico não bloqueante)
+Evidência: `target/m0-09/vscode-ozone/` (primeira execução) e `target/m0-09/vscode-ozone-interact/` (estados + ponteiro); baseline X11 em `target/m0-09/vscode-x11-baseline/`.
+
+| Execução | Resultado | Interpretação |
+|---|---|---|
+| Nativa Ozone/Wayland (`code --enable-features=UseOzonePlatform --ozone-platform=wayland --no-sandbox --disable-gpu-sandbox`) | `toplevel mapeado` com `app_id="com.microsoft.VSCode"`; `configure inicial` enviado; foco de teclado no cliente; `zxdg_toplevel_decoration_v1` criado com `request_mode(ClientSide)`; nenhum erro de protocolo Wayland | **Milestone:** Electron desenhou janela no compositor Wayland nativo, não em XWayland. A janela recebeu `Maximized`, `TiledLeft` e `None` via configure; injeção de ponteiro com botão esquerdo/direito chegou ao cliente (`app_id="com.microsoft.VSCode"`) |
+| X11/Ozone (`--ozone-platform=x11`, `DISPLAY` removido) | nenhum toplevel mapeado; sem log útil do cliente | Baseline **não executável**: o compositor ainda não tem XWayland (M3-06). Com `DISPLAY=:0` o teste mediria o X do host, não o compositor — por isso não foi usado |
+
+**Backlog identificado (não é falha do spike):** o compositor ainda não implementa `zwp-primary-selection-v1`, data-control, `wp-cursor-shape-v1`, `xdg-activation-v1` e `text-input-v3` (ver PROTOCOLS.md, ondas M1/M3). `xdg-decoration` já foi negociado no teste; decoração, clipboard primário, DnD de arquivos externos e IME/acentuação dependem dos protocolos faltantes e viram trabalho de M1/M2/M3. `WAYLAND_DEBUG=1` do Electron não apareceu no arquivo capturado (o `code` CLI delega ao processo filho), então a lista de globals bindados pelo VS Code não pôde ser lida diretamente; o que afirma acima vem do log do compositor.
+
+### Diagnóstico do Nautilus (M0-09)
+Evidência: `target/m0-09/nautilus-diagnostic/` (`nautilus.log`, `compositor-plain.log`). Comando: compositor aninhado com `WAYLAND_DEBUG=1 GDK_BACKEND=wayland dbus-run-session -- nautilus --new-window`.
+
+- O Nautilus **binda** `wl_compositor`, `wl_subcompositor`, `xdg_wm_base` v6, `wl_shm`, `wl_data_device_manager`, `wl_seat`, `wl_output` e `zxdg_output_manager_v1` — não há protocolo Wayland exclusivo do GNOME. Não apareceu nenhum `wl_display.error`.
+- **Não mapeou toplevel** nessa execução isolada. O log explica por serviços, não por protocolo: `Failed to initialize display server connection: ... org.gnome.Mutter.ServiceChannel sem um dono`, `fusermount3: failed to access mountpoint /run/user/1000/gvfs: Permission denied` e `xdg-desktop-portal-WARNING ... ServiceUnknown`.
+- Com o barramento da sessão GNOME, uma `GApplication` single-instance encaminha a ativação para a instância já registrada e a janela aparece no GNOME, não no compositor — como observado na M0-04 com portais. Isso é D-Bus, não Wayland. Para testar de verdade é preciso isolar o barramento **e** prover gvfs/portais (fora do escopo do spike).
+- Conclusão: Nautilus é alvo de compatibilidade com caveats e **não bloqueia** o aceite da M0-09; gtk_shell/xdg_foreign não são requisito para abrir a janela.
+
+**Limitações do spike:** cada janela é mapeada no mesmo output e se sobrepõe; a injeção de ponteiro atingiu a janela no topo (evince/Chrome), então move/menu só foram comprovados nela — ausência nos demais não significa falha do toolkit. O `WAYLAND_DEBUG` do kate não produziu saída, então atributos lidos somente do cliente (geometria, arrays de estados) ficaram sem evidência para Qt. Os valores de geometria são os argumentos brutos de `set_window_geometry` (origem da geometria dentro do buffer); insets exatos por toolkit exigem correlação com o tamanho do buffer e ficam para M1-07. Nenhum teste de XWayland, HiDPI, DnD, IME ou snap foi feito aqui.
 
 ## Casos de borda obrigatórios
 CSD com sombras grandes sobrepondo janela SSD · maximizar CSD (sombras somem via `tiled`/`maximized`) · snap em CSD · modal sobre pai maximizado · popup que ultrapassa o output · janela com `min/max size` fixos · mover janela maximizada · fullscreen com scanout direto · múltiplos monitores com escalas diferentes · hotplug com janelas abertas · crash do shell-host com janelas abertas.

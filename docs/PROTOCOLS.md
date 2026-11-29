@@ -3,6 +3,8 @@
 Meta: **suportar todos os protocolos estáveis, staging e unstable com adoção real**, o mais cedo possível. Nomes/versões devem ser confirmados contra os XML locais (`ls /usr/share/wayland-protocols`) e contra a versão pinada do Smithay (M0-03). Se o Smithay não cobrir, implementar em `crates/fw-protocols`.
 Um protocolo vira `[x]` com: implementação + teste de conformidade (`scripts/conformance.sh`) + exposição no SDK quando aplicável (coluna SDK).
 
+> M0-09 instrumentou `xdg-decoration (unstable-v1)` e `org_kde_kwin_server_decoration` em modo de spike (`FW_CSD_SPIKE=1`) e mediu negociação com GTK4/GTK3/Qt6/Chromium (COMPAT.md, ADR-005). Isso **não** marca os protocolos como `[x]`: faltam implementação de produção, caso em `scripts/conformance.sh` e exposição no SDK (M1-06/M1-07).
+
 | ✓ | Protocolo | Marco | Por quê / SDK |
 |---|---|---|---|
 | [ ] | wl_compositor, wl_subcompositor, wl_shm, wl_output, wl_seat, wl_data_device_manager | M1 | base |

@@ -58,7 +58,7 @@ Requisitos para CSD funcionar **completo**:
 - **Arrastar de maximizada:** padrão restaura mantendo a proporção do ponteiro (política substituível).
 - **Tab drag (`xdg_toplevel_drag`)**, ícones (`xdg_toplevel_icon`/app_id→.desktop), `xdg_activation`, `xdg_foreign` (portais).
 - **Cursor:** cliente via cursor-shape/`set_cursor`; áreas do shell via CSS `cursor` (o host o traduz).
-Validação: M0-09 (matriz CSD/SSD com GTK4/libadwaita, GTK3, Qt6, Chromium, XWayland registrada em COMPAT.md).
+Validação: M0-09 (matriz CSD/SSD com GTK4/libadwaita, GTK3, Qt6 e Chromium em `COMPAT.md`; decisão final em ADR-005). XWayland segue para M3-06. Correção descoberta no spike: o configure inicial deve ser enviado em `new_toplevel`, não no primeiro commit, senão o Qt nunca desenha.
 
 ## 5. Input 🔬
 - **Teclado:** `useKeybind` registra no compositor (interceptado antes de qualquer cliente; suporta `Super` sozinho na soltura, faixas `1..9`, bloqueio quando travado). Foco de teclado: cliente da janela focada, ou o host quando um Overlay/Layer `keyboard="exclusive"|"on-demand"` pede.
