@@ -702,5 +702,5 @@ observe_session_stability || exit 1
   echo "vt_handoff=final_only"
   echo "session_stability=ok"
   echo "diagnostics=coletados_em_paralelo (fgconsole/logind/journal/fuser/lsof)"
-  echo "scope=um dispositivo/conector/output; sem hotplug ou multi-output"
+  echo "scope=ensaio de sessao/atalho/ssh/watchdog; hotplug e scanout de multi-output sao verificados separadamente"
 } | tee "$EVIDENCE/result.txt"
