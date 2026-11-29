@@ -2,6 +2,10 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M0-08
+- **Aceite real concluído** em `target/m0-08-tty/20261129T061827Z-19135/` com monitor root `target/m0-08-monitor/20261129T061740Z-17970/`: `result.txt` com `drm_tty=ok`, `session_stability=ok`, 3× `exit_status=0`, atalho/SSH/watchdog comprovados, backend logind, modesets sem erro, `vt_restore=ok origin=final method=logind_activate`, `vt_handoff=final_only`, sem greeter novo e sem SAK/sysrq no journal. Usuário confirmou desktop normal. `scripts/check.sh` verde; ROADMAP marcado `[x]`; STATUS regenerado.
+- Causa raiz do bloqueio: SAK do console no atalho antigo `Ctrl+Alt+Shift+Esc` — `k_spec` processa `K_SAK` mesmo em `VC_OFF`, então `K_OFF` não resolve. Correção: `Super+Shift+E`. Backend **logind validado neste host**; `auto`/`seatd` não validados, documentados como não suportados por evidência. Teardown explícito (restaurar ativo → `pause()` → `drop()`), três sessões consecutivas sem VT2 intermediário e watchdog delegando `chvt` ao runner. Escopo: 1 dispositivo/conector/output; hotplug/multi-output ficam para M1. Push segue pendente de credenciais.
+
 ### 2026-11-29 · @usuario · M0-08
 - Revisão aprovada e **GO autorizado** para uma única execução completa com `Super+Shift+E`: monitor root validado antes, `LIBSEAT_BACKEND=logind`, presença física e stop-conditions mantidas. Critério decisivo inclui `drm_tty=ok`, `session_stability=ok`, sem greeter novo e sem SAK no journal no instante do atalho. Usuário confirmou que a hipótese SysRq estava errada e aceitou o mecanismo `k_spec`/`K_SAK` em `VC_OFF`.
 
