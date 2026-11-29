@@ -3,6 +3,9 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Autorizada uma única sonda SSH com `FW_DRM_LIBSEAT_BACKEND=logind` para eliminar a ambiguidade do backend. `LIBSEAT_BACKEND` agora é passado explicitamente ao `setsid env ... "$BIN"`, `RUST_LOG` inclui `libseat=info`, e o runner falha a sonda se a linha `Seat opened with backend 'logind'` não aparecer. `FW_DRM_STRACE=1` continua. Nenhum hardware foi executado pelo agente; ensaio completo segue sem autorização.
+
+### 2026-11-29 · @opencode · M0-08
 - Sonda SSH instrumentada `target/m0-08-tty/20261129T033321Z-63068/` **passou**: `restore_probe=ok`, `exit_status=0`, cliente/VBlank correlacionados, 3s visíveis, parada por SSH sem watchdog, restauração explícita sem `EACCES` de modeset, VT2 restaurado, `session_stability=ok` após 10s e o usuário confirmou que o desktop permaneceu normal (sem GDM, sem lentidão/travamento de input).
 - `strace` confirma a separação dos dois `EPERM`: há exatamente **1** `DRM_IOCTL_SET_MASTER` com `EACCES` na abertura (`DrmDeviceFd::new` → `privileged=false`, esperado) e **0** `DROP_MASTER`; todos os `MODE_SETCRTC` (2) e `MODE_ATOMIC` (193) retornaram `0`. Isso valida a correção de teardown `restore(ativo) → pause() → drop(surface)`.
 - Backend da libseat continua **ambíguo**: `LIBSEAT_BACKEND=auto`, `/run/seatd.sock` existe e a linha `Seat opened with backend '...'` não apareceu no log capturado. O journal de `systemd-logind` e o debugfs `dri/*/clients` ficaram restritos ao usuário. Não houve nova execução com backend forçado nem ensaio completo; M0-08 permanece bloqueada no aceite das três saídas.

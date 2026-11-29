@@ -368,7 +368,8 @@ start_case() {
     printf '%s_strace_wrapper=on file=%s\n' "$name" "$EVIDENCE/$name.strace" \
       >> "$EVIDENCE/progress.txt"
   fi
-  setsid env RUST_LOG=fw_compositor=debug,smithay=info,smithay::backend::drm::device::atomic=debug,smithay::backend::session=debug \
+  setsid env LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-auto}" \
+    RUST_LOG=fw_compositor=debug,smithay=info,smithay::backend::drm::device::atomic=debug,smithay::backend::session=debug,libseat=info \
     "${trace[@]}" "$BIN" --backend drm --control-socket "$CURRENT_CONTROL" \
     --command "$CLIENT" --solid >>"$log" 2>&1 &
   CURRENT_PID=$!
@@ -450,6 +451,20 @@ wait_exit() {
   CURRENT_PID=''
   echo "${name}_exit_status=$CASE_STATUS" >> "$EVIDENCE/progress.txt"
   [[ "$CASE_STATUS" -eq 0 ]] || { cat "$log" >&2; return 1; }
+  if [[ -n "${FW_DRM_LIBSEAT_BACKEND:-}" ]]; then
+    local desired="${FW_DRM_LIBSEAT_BACKEND}"
+    local plain
+    plain="$(sed $'s/\033\\[[0-9;]*[[:alpha:]]//g' "$log")"
+    if printf '%s\n' "$plain" | grep -q "Seat opened with backend '$desired'"; then
+      printf '%s_libseat_backend=ok desired=%s\n' "$name" "$desired" \
+        >> "$EVIDENCE/progress.txt"
+    else
+      printf '%s_libseat_backend=FAIL desired=%s\n' "$name" "$desired" \
+        >> "$EVIDENCE/progress.txt" >&2
+      echo "backend libseat efetivo não comprovado como $desired" >&2
+      return 1
+    fi
+  fi
   if ! grep -q 'estado KMS anterior capturado antes do modeset' "$log"; then
     echo "compositor $name não capturou o estado KMS antes de modificar os conectores" >&2
     return 1

@@ -111,6 +111,9 @@ class RunnerTest(unittest.TestCase):
         done
         name="$(basename "$control" .sock)"
         echo "cliente dev.fast_wayland.TestSolid iniciado"
+        if [[ -n "${LIBSEAT_BACKEND:-}" ]]; then
+          echo "Seat opened with backend '$LIBSEAT_BACKEND'"
+        fi
         echo "primeiro quadro DRM submetido ao KMS"
         echo "VBlank DRM concluiu quadro submetido frame=1 vblanks=1 submitted_frames=1"
         echo "callbacks do quadro DRM enviados após VBlank frame=1 windows=1"
@@ -227,6 +230,20 @@ class RunnerTest(unittest.TestCase):
         self.assertTrue((evidence / "local-shortcut.diagnostics.log").exists())
         environment = (evidence / "environment.txt").read_text(encoding="utf-8")
         self.assertIn("control_dir=", environment)
+
+    def test_forced_libseat_backend_is_required_in_the_log(self):
+        result = self.run_runner(
+            self.environment(
+                FW_DRM_LIBSEAT_BACKEND="logind",
+                LIBSEAT_BACKEND="logind",
+                FW_DRM_RESTORE_PROBE_ONLY="1",
+            )
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        progress = (self.evidence / "m0-08-drm-tty" / "progress.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("restore-probe_libseat_backend=ok desired=logind", progress)
 
     def test_new_gdm_session_after_exit_fails_the_probe(self):
         result = self.run_runner(
