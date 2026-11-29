@@ -347,6 +347,7 @@ fn build_window(
         .user_content_manager(&content_manager)
         .build();
     let bridge_view = web_view.clone();
+    let repaint_view = web_view.clone();
     if let Some(stream) = snapshot_stream {
         glib::timeout_add_local(Duration::from_millis(50), move || {
             match stream.recv() {
@@ -354,15 +355,21 @@ fn build_window(
                     let json = String::from_utf8_lossy(&packet).into_owned();
                     let script =
                         format!("if (window.fw && window.fw.receive) window.fw.receive({json});");
+                    let view_to_repaint = repaint_view.clone();
                     bridge_view.evaluate_javascript(
                         &script,
                         None,
                         None,
                         gio::Cancellable::NONE,
-                        |result| {
+                        move |result| {
                             if let Err(error) = result {
                                 tracing::warn!(%error, "falha ao entregar snapshot ao JS");
                             }
+                            // O clip-path do <Desktop> muda com a geometria do
+                            // snapshot. Sem pedir um draw, o WebKitGTK pode
+                            // manter o buffer antigo (o compositor mostra o
+                            // recorte defasado até algum outro evento pintar).
+                            view_to_repaint.queue_draw();
                         },
                     );
                 }
