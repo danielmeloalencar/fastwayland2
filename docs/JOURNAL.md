@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-09
+- Ensaio final do usuário `target/m0-08-tty/20261129T184519Z-402789/`: `result.txt` completo, `emergency_shortcut=ok`, `ssh_remote_stop=ok_sem_watchdog`, `watchdog=disparo_e_restauração_comprovados`, `ssh_scanout_events=2` (dois CRTCs apresentando), `session_stability=ok`, `vt_restore=ok origin=final`. A 3ª sessão magenta removeu a ambiguidade visual entre a transição entre sessões e o retorno final.
+- Entregue: `.desktop` + target systemd, libseat logind, dois outputs com scanout simultâneo via `DrmOutputManager`, atalho sem SAK, SSH, watchdog, restauração KMS/VT e hotplug reconciliador com posições memorizadas. `scripts/check.sh`, 28 simulações e 17 testes Rust verdes.
+- Limite honesto: a desconexão/reconexão física de um monitor não foi executada na TTY; o mecanismo udev está implementado e testado sem hardware e a verificação fica registrada para o Gate G1 (M1-11) em COMPAT.
+
 ### 2026-11-29 · @opencode · M1-09 esclarecimento da 3ª sessão
 - Ensaio `target/m0-08-tty/20261129T182957Z-376468/` **passou** com `result.txt` completo. O usuário relatou que, após a 2ª tela verde, o texto anunciava a 3ª de 10s mas parecia ter voltado ao GNOME. Os logs provam que a 3ª sessão existiu: configuração às 18:30:20.764Z, `scanout ativo` nos CRTCs 72 e 91 às 18:30:21.918Z, watchdog disparado às 18:30:32.001Z (10s). O que aconteceu foi a restauração KMS entre sessões: a 2ª terminou às 18:30:19.396Z e a 3ª assumiu 1,4s depois — nesse intervalo o framebuffer do GNOME aparece e pode ser confundido com o retorno final.
 - Para eliminar a ambiguidade: `fw-testclient` aceita `FW_TESTCLIENT_COLOR=rrggbb` e o runner usa magenta (`ff30ff`) na 3ª sessão. Texto atualizado para "terceira sessão será MAGENTA". Simulações (28), check e build verdes.
