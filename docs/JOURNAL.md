@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · M1-09 correlação de quadro intermitente
+- O usuário repetiu o ensaio: uma passagem completa (`target/m0-08-tty/20261129T175237Z-339012/`), quatro falhas na 1ª sessão. Causa: o relógio de quadros rotulava os convites com `submitted_frames`, que congela quando não há dano; o runner correlacionava VBlank → convite → cliente por ordem estrita. Na passagem boa o número coincidia por sorte de timing; nas demais o cliente confirmava o frame antes do convite com aquele número.
+- Correção: compositor agora rotula os convites com `last_vblank_frame`, que **sempre** corresponde a um VBlank real, e registra `scanout ativo neste CRTC` no primeiro VBlank de cada monitor (com `crtc` no log). O runner correlaciona por número de quadro em vez de ordem de linhas, aceitando as duas sequências, e registra `${nome}_scanout_events=N`.
+- Também corrigido um `grep | wc` sem `|| true` que, com `pipefail`, abortava as simulações quando nenhum marcador aparecia. Simulações (28 testes), `cargo test`, `scripts/check.sh` verdes; binários reconstruídos.
+
 ### 2026-11-29 · @opencode · M1-09 correção do relógio de quadros
 - Ensaio do usuário após a migração para `DrmOutputManager`: **falhou antes do aceite** (`compositor emergency encerrou antes de apresentar o cliente no VBlank`, sem `result.txt`). Causa raiz identificada nos logs: `render_frame` retorna `is_empty` quando não há dano e o compositor deixa de agendar quadros/VBlanks; o cliente que espera `wl_surface.frame` nunca recebe o callback, então o runner aborta na 1ª sessão. Só um CRTC apresentou quadro; o outro ficou com a última imagem.
 - Correção: relógio de quadros independente do VBlank (16 ms), como no projeto de referência — envia `frame` aos clientes e chama `render` mesmo sem dano; o cliente passa a commitar e há dano/VBlank. Marcador `callbacks do quadro DRM enviados após VBlank` preservado com o número do último quadro submetido para a correlação do runner.
