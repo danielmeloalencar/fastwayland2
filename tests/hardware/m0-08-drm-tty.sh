@@ -16,6 +16,14 @@ if [[ "${FW_DRM_TTY_TEST:-0}" != "1" ]]; then
   echo "Também são obrigatórios FW_DRM_SSH_TARGET, FW_DRM_RESTORE_VT, Ctrl+Alt+Shift+Esc físico e watchdog."
   exit 77
 fi
+if [[ "${FW_DRM_TTY_SIMULATION:-0}" != "1" && "${FW_DRM_RESTORE_PROBE_ONLY:-0}" != "1" ]]; then
+  cat >&2 <<'EOF'
+O ensaio DRM/TTY completo continua bloqueado. Nenhum VT foi trocado.
+Use scripts/test-m0-08-tty.sh --restore-probe para executar somente a sonda
+de uma sessão com parada automática por SSH e validação da restauração KMS.
+EOF
+  exit 1
+fi
 if [[ -z "${FW_DRM_SSH_TARGET:-}" || -z "${FW_DRM_RESTORE_VT:-}" ]]; then
   echo "FW_DRM_SSH_TARGET e FW_DRM_RESTORE_VT são obrigatórios antes de abrir DRM" >&2
   exit 1
@@ -180,7 +188,7 @@ start_case() {
   local log="$EVIDENCE/$name.log"
   rm -f "$CURRENT_CONTROL"
   : >"$log"
-  setsid env RUST_LOG=fw_compositor=debug,smithay=info \
+  setsid env RUST_LOG=fw_compositor=debug,smithay=info,smithay::backend::drm::device::atomic=debug \
     "$BIN" --backend drm --control-socket "$CURRENT_CONTROL" \
     --command "$CLIENT" --solid >>"$log" 2>&1 &
   CURRENT_PID=$!
@@ -260,14 +268,63 @@ wait_exit() {
   CURRENT_PID=''
   echo "${name}_exit_status=$CASE_STATUS" >> "$EVIDENCE/progress.txt"
   [[ "$CASE_STATUS" -eq 0 ]] || { cat "$log" >&2; return 1; }
-  grep -q 'recursos DRM/GBM/EGL liberados antes do fechamento da sessão libseat' "$log"
-  grep -q 'compositor encerrado' "$log"
+  if ! grep -q 'Device still active, trying to restore previous state' "$log"; then
+    echo "compositor $name não comprovou a tentativa de restauração KMS no Drop" >&2
+    return 1
+  fi
+  if grep -q 'Failed to restore previous state' "$log"; then
+    echo "compositor $name falhou ao restaurar o estado KMS anterior" >&2
+    return 1
+  fi
+  if ! grep -q 'recursos DRM/GBM/EGL e sessão libseat liberados após o Drop do dispositivo' "$log"; then
+    echo "compositor $name não concluiu a liberação DRM/libseat no caminho esperado" >&2
+    return 1
+  fi
+  if ! grep -q 'compositor encerrado' "$log"; then
+    echo "compositor $name não confirmou o encerramento ordenado" >&2
+    return 1
+  fi
+}
+
+run_ssh_case() {
+  local name="$1"
+  start_case "$name"
+  wait_ready "$name"
+  "${SSH[@]}" "printf 'stop\\n' | socat - 'UNIX-SENDTO:$CURRENT_CONTROL'" >"$EVIDENCE/$name-ssh-stop.log" 2>&1
+  wait_exit "$name"
+  if ! grep -q 'encerramento remoto solicitado pelo socket de controle' "$EVIDENCE/$name.log"; then
+    echo "a sessão $name encerrou sem confirmar a parada solicitada por SSH" >&2
+    return 1
+  fi
+  if grep -q 'watchdog disparado' "$EVIDENCE/$name.log"; then
+    echo "o caso $name foi satisfeito pelo watchdog, não pelo SSH" >&2
+    return 1
+  fi
 }
 
 printf 'tty=%s\ntest_vt=%s\nrestore_vt=%s\nssh_target=%s\n' \
   "$TTY_DEVICE" "$TEST_VT" "$RESTORE_VT" "$FW_DRM_SSH_TARGET" > "$EVIDENCE/environment.txt"
 : > "$EVIDENCE/progress.txt"
 : > "$EVIDENCE/vt-restore.txt"
+
+if [[ "${FW_DRM_RESTORE_PROBE_ONLY:-0}" == "1" ]]; then
+  printf '\nSonda de restauração: UMA tela verde, parada automática por SSH.\n'
+  printf 'Não pressione teclas nem troque de VT; o watchdog de contingência é %ss.\n' "$WATCHDOG_SECONDS"
+  sleep 5
+  run_ssh_case restore-probe
+  restore_vt final
+  {
+    echo "restore_probe=ok"
+    echo "real_client=fw-testclient --solid"
+    echo "client_frame_matching_vblank=observado"
+    echo "ssh_remote_stop=ok_sem_watchdog"
+    echo "kms_restore_attempt=observado"
+    echo "kms_restore_error=ausente"
+    echo "vt_restore=ok"
+    echo "scope=sonda de uma sessão; não é o aceite completo M0-08"
+  } | tee "$EVIDENCE/result.txt"
+  exit 0
+fi
 
 printf '\nA primeira sessão exibirá uma tela verde. Ao vê-la, aguarde dois segundos e\n'
 printf 'pressione fisicamente Ctrl+Alt+Shift+Esc. O watchdog independente encerrará em %ss.\n' \
@@ -289,18 +346,7 @@ fi
 restore_vt between_emergency_ssh
 sleep 3
 
-start_case ssh
-wait_ready ssh
-"${SSH[@]}" "printf 'stop\\n' | socat - 'UNIX-SENDTO:$CURRENT_CONTROL'" >"$EVIDENCE/ssh-stop.log" 2>&1
-wait_exit ssh
-if ! grep -q 'encerramento remoto solicitado pelo socket de controle' "$EVIDENCE/ssh.log"; then
-  echo "a segunda sessão encerrou sem confirmar a parada solicitada por SSH" >&2
-  exit 1
-fi
-if grep -q 'watchdog disparado' "$EVIDENCE/ssh.log"; then
-  echo "o caso SSH foi satisfeito pelo watchdog, não pelo SSH" >&2
-  exit 1
-fi
+run_ssh_case ssh
 restore_vt between_ssh_watchdog
 sleep 3
 

@@ -6,15 +6,17 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 usage() {
   cat <<'EOF'
 Uso:
+  scripts/test-m0-08-tty.sh --restore-probe [usuario@IP-deste-computador] [VT-do-desktop]
   scripts/test-m0-08-tty.sh [usuario@IP-deste-computador] [VT-do-desktop]
 
-Exemplo:
-  scripts/test-m0-08-tty.sh daniel@192.168.1.20 2
+Exemplo da sonda segura de uma sessão:
+  scripts/test-m0-08-tty.sh --restore-probe daniel@192.168.1.20 2
 
 Execute depois de entrar em uma TTY livre (por exemplo, Ctrl+Alt+F3).
 Se o destino SSH for omitido, o script pergunta. O VT de restauração padrão é 2.
-O teste alterna VTs, abre três sessões DRM e produz um arquivo de feedback em
-target/m0-08-tty/latest.tar.gz.
+A sonda abre uma única sessão DRM, encerra automaticamente por SSH e verifica
+a restauração KMS. O ensaio completo permanece bloqueado até revisão da sonda.
+O feedback fica em target/m0-08-tty/latest.tar.gz.
 EOF
 }
 
@@ -22,9 +24,23 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   usage
   exit 0
 fi
+MODE=full
+if [[ "${1:-}" == "--restore-probe" ]]; then
+  MODE=restore-probe
+  shift
+fi
 if [[ $# -gt 2 ]]; then
   usage >&2
   exit 2
+fi
+if [[ "$MODE" != "restore-probe" ]]; then
+  cat >&2 <<'EOF'
+O ensaio completo M0-08 continua bloqueado. Execute primeiro somente a sonda:
+  scripts/test-m0-08-tty.sh --restore-probe usuario@IP-deste-computador 2
+Ela usa uma sessão, sai automaticamente por SSH e não exige atalho físico.
+Nenhum build, autenticação, DRM ou troca de VT foi executado.
+EOF
+  exit 1
 fi
 
 TTY_DEVICE="$(tty 2>/dev/null || true)"
@@ -34,7 +50,7 @@ Este launcher só pode ser executado em uma TTY física livre.
 1. No desktop, configure e valide o SSH deste computador.
 2. Pressione Ctrl+Alt+F3 e faça login.
 3. Vá até o repositório e execute, por exemplo:
-   scripts/test-m0-08-tty.sh daniel@192.168.1.20 2
+   scripts/test-m0-08-tty.sh --restore-probe daniel@192.168.1.20 2
 Use --help para mais detalhes. Nada foi alterado nem nenhum VT foi trocado.
 EOF
   exit 1
@@ -94,11 +110,12 @@ finalize() {
   ln -sfnT "$RUN_ID.tar.gz" "$RUN_ROOT/latest.tar.gz" || status=1
   printf '\n============================================================\n'
   if [[ "$status" -eq 0 && -f "$RESULT" ]]; then
-    echo "M0-08: ENSAIO TTY PASSOU. Envie as evidências para revisão e desbloqueio."
+    echo "M0-08: SONDA DE RESTAURAÇÃO PASSOU; o ensaio completo continua bloqueado."
+    echo "Envie as evidências para revisão antes de qualquer outra sessão TTY."
     cat "$RESULT"
   else
-    echo "M0-08: ensaio não passou (status $status). A tarefa continua bloqueada."
-    echo "Envie as evidências mesmo assim; elas mostram onde corrigir."
+    echo "M0-08: sonda não passou (status $status). A tarefa continua bloqueada."
+    echo "Não tente o ensaio completo; envie as evidências para diagnóstico."
   fi
   echo "Arquivo para feedback: $RUN_ROOT/latest.tar.gz"
   echo "Log principal:         $RUN_ROOT/latest/console.log"
@@ -114,6 +131,7 @@ trap 'exit 143' TERM
   echo "tty=$TTY_DEVICE"
   echo "ssh_target=$SSH_TARGET"
   echo "restore_vt=$RESTORE_VT"
+  echo "mode=$MODE"
   echo "watchdog_seconds=${FW_DRM_WATCHDOG_SECONDS:-10}"
   cargo build -p fw-compositor -p fw-testclient
 } 2>&1 | tee "$RUN_DIR/build.log"
@@ -142,18 +160,18 @@ echo "ssh_control_master=ok" | tee "$RUN_DIR/ssh-auth-ok.txt"
 
 cat <<EOF
 
-O ensaio real começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
-- O VT $RESTORE_VT será usado para restaurar seu desktop.
-- Na primeira tela verde, aguarde 2s e pressione fisicamente Ctrl+Alt+Shift+Esc.
-- Entre sessões, o VT $RESTORE_VT reaparecerá por 3s; não interaja com ele.
-- A segunda sessão será encerrada por SSH.
-- A terceira aguardará o watchdog (${FW_DRM_WATCHDOG_SECONDS:-10}s); não pressione nada.
-- Não alterne VTs manualmente durante o ensaio.
+A sonda real começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
+- Haverá UMA única tela verde, encerrada automaticamente por SSH.
+- Não pressione teclas, não use o mouse e não alterne VTs manualmente.
+- O watchdog de ${FW_DRM_WATCHDOG_SECONDS:-10}s é a contingência.
+- O VT $RESTORE_VT será restaurado automaticamente; aguarde a mensagem final.
+- Se algo travar, não continue tentando: use o SSH de outra máquina e envie os logs.
 EOF
 sleep 5
 
 set +e
 FW_DRM_TTY_TEST=1 \
+FW_DRM_RESTORE_PROBE_ONLY=1 \
 FW_DRM_SSH_TARGET="$SSH_TARGET" \
 FW_DRM_SSH_CONTROL_PATH="$SSH_CONTROL_PATH" \
 FW_DRM_RESTORE_VT="$RESTORE_VT" \

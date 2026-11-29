@@ -135,7 +135,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Backend::Drm => {
             if let Err(error) = drm::init_drm(&mut event_loop, &mut data) {
-                drm::shutdown(&mut data);
+                if let Err(shutdown_error) = drm::shutdown(&mut data) {
+                    tracing::error!(%shutdown_error, "falha adicional ao liberar DRM após erro de inicialização");
+                }
                 return Err(error);
             }
             tracing::info!(socket = ?socket_name, "compositor DRM pronto");
@@ -155,8 +157,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let run_result = event_loop.run(None, &mut data, |_| {});
-    drm::shutdown(&mut data);
+    let shutdown_result = drm::shutdown(&mut data);
+    // Os notifiers possuem as últimas referências fortes ao DRM e à libseat.
+    // Derrubá-los aqui conclui a liberação antes da saída, em vez de deixar
+    // recursos vivos até a finalização implícita do processo.
+    drop(event_loop);
+    if matches!(options.backend, Backend::Drm) {
+        tracing::info!(
+            "recursos DRM/GBM/EGL e sessão libseat liberados após o Drop do dispositivo"
+        );
+    }
     run_result?;
+    shutdown_result?;
     tracing::info!(backend = ?options.backend, "compositor encerrado");
     Ok(())
 }

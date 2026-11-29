@@ -34,9 +34,11 @@ FW_HW_TIMEOUT=20m scripts/hw-test.sh
 
 Os binários podem ser substituídos por `FW_COMPOSITOR_BIN`, `FW_TESTCLIENT_BIN` e `FW_SHELL_HOST_BIN`; seus caminhos padrão ficam em `target/debug/`. Os casos M0-05, M0-06 e M0-07 usam os três no backend aninhado: validam, respectivamente, alpha/input, z-order/oclusão/hit-test e 120 transações de geometria com captura quadro a quadro. A M0-07 também faz uma segunda execução sem readback para medir a latência da transação separadamente. `m0-08-control-winit.sh` faz regressão do controle remoto e do socket `0600` sem alegar cobertura DRM.
 
-### Launcher guiado M0-08
+### Sonda de restauração M0-08 — ensaio completo SUSPENSO
 
-O caso `m0-08-drm-tty.sh` é destrutivo e retorna **SKIP** sem opt-in. O launcher `test-m0-08-tty.sh` é a forma recomendada: compila só os binários necessários, orienta o ensaio, aplica timeout e gera um pacote de feedback mesmo em falha. Ele não instala pacotes nem roda fora de uma TTY física.
+**Execute somente a sonda `--restore-probe`; o ensaio completo continua bloqueado.** Após duas perdas de DRM master antes do watchdog e incidentes de mouse/teclado travados no GNOME, a ordem de shutdown foi corrigida para não suprimir a tentativa de restauração KMS do Smithay. A sonda limita a exposição a uma única sessão, com parada automática por SSH, sem atalho físico e sem a terceira sessão cuja perda de master permanece sem explicação. O launcher e o runner recusam o modo completo; `FW_DRM_TTY_SIMULATION=1` é reservado aos mocks locais, sem hardware.
+
+O launcher compila só os binários necessários, autentica e reutiliza SSH, valida a restauração de VT antes de abrir DRM, aplica timeout e gera um pacote de feedback mesmo em falha. Ele não instala pacotes nem roda fora de uma TTY física. A sonda exige frame do cliente correlacionado ao VBlank, parada confirmada pelo socket SSH, tentativa de restauração KMS sem `Failed to restore previous state`, liberação DRM/libseat e retorno ao VT de origem.
 
 Se ainda não houver SSH no host, prepare-o **antes**, no desktop, e valide o acesso:
 
@@ -50,14 +52,14 @@ ssh usuario@IP-deste-computador true
 Depois pressione `Ctrl+Alt+F3`, faça login, entre no repositório e execute:
 
 ```sh
-scripts/test-m0-08-tty.sh usuario@IP-deste-computador 2
+scripts/test-m0-08-tty.sh --restore-probe usuario@IP-deste-computador 2
 ```
 
-O segundo argumento é o VT do desktop de origem (padrão `2`). Sem argumentos, o launcher pergunta o destino SSH e usa VT2. Antes de abrir DRM, ele solicita a autenticação SSH interativamente (senha e/ou confirmação da chave do host), abre um `ControlMaster` em diretório privado de caminho curto sob `/tmp/opencode` e reutiliza essa conexão nos comandos não interativos; o master e o diretório temporário são removidos na finalização, inclusive em falha. Na primeira sessão, ao ver a tela verde, aguarde dois segundos e pressione fisicamente `Ctrl+Alt+Shift+Esc` (a instrução também aparece antes de o KMS tomar a tela); a segunda sai por SSH; na terceira, aguarde até dez segundos pelo watchdog sem pressionar nada nem trocar de VT. Entre as sessões, o VT de origem reaparece por três segundos antes da próxima abertura DRM: não interaja com ele nesse intervalo. Cada troca de VT aguarda `fgconsole` confirmar o destino por até dez segundos. Não alterne VTs manualmente.
+O segundo argumento posicional depois de `--restore-probe` é o VT do desktop de origem (padrão `2`). Sem o destino, o launcher pergunta e usa VT2. Antes de abrir DRM, ele solicita a autenticação SSH interativamente (senha e/ou confirmação da chave do host), abre um `ControlMaster` em diretório privado de caminho curto sob `/tmp/opencode` e reutiliza essa conexão nos comandos não interativos; o master e o diretório temporário são removidos na finalização, inclusive em falha. Aparecerá uma única tela verde, encerrada automaticamente por SSH. Não pressione teclas, não use o mouse e não alterne VTs; o watchdog de dez segundos permanece como contingência. Aguarde a mensagem final e o retorno ao desktop.
 
-Ao terminar, envie `target/m0-08-tty/latest.tar.gz`; o log principal também fica em `target/m0-08-tty/latest/console.log`. Um sucesso completo fornece a evidência necessária para revisar e desbloquear M0-08; uma falha deve ser enviada da mesma forma.
+Ao terminar, envie `target/m0-08-tty/latest.tar.gz`; o log principal também fica em `target/m0-08-tty/latest/console.log`. `restore_probe=ok` valida somente essa sonda e **não desbloqueia M0-08 nem o ensaio completo**. Em falha, não repita nem tente o modo completo: envie o pacote da mesma forma para diagnóstico.
 
-Para automação, a interface inferior continua disponível:
+Para automação futura, após o desbloqueio, a interface inferior permanece documentada:
 
 ```sh
 FW_DRM_TTY_TEST=1 \

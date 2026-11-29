@@ -24,7 +24,10 @@ use smithay::{
             timer::{TimeoutAction, Timer},
             EventLoop,
         },
-        drm::control::{connector, crtc, Device as ControlDevice},
+        drm::{
+            control::{connector, crtc, Device as ControlDevice, Mode as DrmMode},
+            BasicDevice,
+        },
         input::Libinput,
         rustix::fs::OFlags,
     },
@@ -40,6 +43,7 @@ pub struct DrmBackend {
     session: LibSeatSession,
     input: Libinput,
     device: DrmDevice,
+    restore_state: KmsRestoreState,
     surface: BufferedSurface,
     renderer: GlesRenderer,
     output: Output,
@@ -158,12 +162,111 @@ impl DrmBackend {
             data.state.loop_signal.stop();
         }
     }
+
+    fn shutdown(mut self) -> Result<(), Box<dyn Error>> {
+        self.input.suspend();
+        // A superfície precisa desfazer nosso modeset antes de religarmos o
+        // framebuffer anterior; o dispositivo permanece ativo e com master.
+        drop(self.surface);
+        let result = self.restore_state.restore(&self.device);
+        if result.is_ok() {
+            // A restauração explícita substitui o Drop atômico defeituoso do
+            // Smithay 0.7. pause evita uma segunda restauração inválida e
+            // devolve o master antes da troca de VT.
+            self.device.pause();
+        }
+        result
+    }
+}
+
+struct KmsCrtcState {
+    crtc: crtc::Handle,
+    framebuffer: smithay::reexports::drm::control::framebuffer::Handle,
+    position: (u32, u32),
+    mode: DrmMode,
+    connectors: Vec<connector::Handle>,
+}
+
+/// Estado legado mínimo necessário para religar o console após o clear_state
+/// das superfícies Smithay. O Drop atômico do Smithay 0.7 não é utilizado:
+/// ele devolve inclusive propriedades imutáveis/legadas e o kernel o rejeita.
+struct KmsRestoreState {
+    crtcs: Vec<KmsCrtcState>,
+}
+
+impl KmsRestoreState {
+    fn capture(device: &DrmDeviceFd) -> Result<Self, Box<dyn Error>> {
+        let resources = device.resource_handles()?;
+        let mut crtcs = Vec::new();
+        for crtc in resources.crtcs() {
+            let info = device.get_crtc(*crtc)?;
+            let Some(mode) = info.mode() else {
+                continue;
+            };
+            let framebuffer = info.framebuffer().ok_or_else(|| {
+                format!("CRTC {crtc:?} tinha modo ativo sem framebuffer para restaurar")
+            })?;
+            let mut connectors = Vec::new();
+            for connector_handle in resources.connectors() {
+                let connector = device.get_connector(*connector_handle, false)?;
+                let Some(encoder_handle) = connector.current_encoder() else {
+                    continue;
+                };
+                if device.get_encoder(encoder_handle)?.crtc() == Some(*crtc) {
+                    connectors.push(*connector_handle);
+                }
+            }
+            if connectors.is_empty() {
+                return Err(format!(
+                    "CRTC {crtc:?} tinha modo ativo sem conectores para restaurar"
+                )
+                .into());
+            }
+            crtcs.push(KmsCrtcState {
+                crtc: *crtc,
+                framebuffer,
+                position: info.position(),
+                mode,
+                connectors,
+            });
+        }
+        if crtcs.is_empty() {
+            return Err("nenhum CRTC/framebuffer anterior foi capturado; KMS não será alterado".into());
+        }
+        tracing::info!(crtcs = crtcs.len(), "estado KMS anterior capturado antes do modeset");
+        Ok(Self { crtcs })
+    }
+
+    fn restore(&self, device: &DrmDevice) -> Result<(), Box<dyn Error>> {
+        for state in &self.crtcs {
+            device.set_crtc(
+                state.crtc,
+                Some(state.framebuffer),
+                state.position,
+                &state.connectors,
+                Some(state.mode),
+            ).map_err(|error| {
+                format!(
+                    "falha ao restaurar CRTC {:?}/framebuffer {:?}: {error}",
+                    state.crtc, state.framebuffer
+                )
+            })?;
+            tracing::info!(
+                crtc = ?state.crtc,
+                framebuffer = ?state.framebuffer,
+                connectors = state.connectors.len(),
+                "CRTC/framebuffer anterior restaurado"
+            );
+        }
+        tracing::info!("estado KMS anterior restaurado explicitamente via CRTC/framebuffer");
+        Ok(())
+    }
 }
 
 struct OutputSelection {
     connector: connector::Info,
     crtc: crtc::Handle,
-    mode: smithay::reexports::drm::control::Mode,
+    mode: DrmMode,
 }
 
 fn select_output(device: &DrmDevice) -> Result<OutputSelection, Box<dyn Error>> {
@@ -238,6 +341,10 @@ pub fn init_drm(
     let mut session_for_open = session.clone();
     let fd = session_for_open.open(&path, OFlags::RDWR | OFlags::CLOEXEC)?;
     let drm_fd = DrmDeviceFd::new(DeviceFd::from(fd));
+    drm_fd
+        .acquire_master_lock()
+        .map_err(|error| format!("não foi possível adquirir DRM master antes do modeset: {error}"))?;
+    let restore_state = KmsRestoreState::capture(&drm_fd)?;
     let (mut device, device_notifier) = DrmDevice::new(drm_fd, true)?;
     let selection = select_output(&device)?;
     let connector_name = selection.connector.to_string();
@@ -302,6 +409,7 @@ pub fn init_drm(
         session,
         input,
         device,
+        restore_state,
         surface,
         renderer,
         output,
@@ -411,15 +519,13 @@ pub fn init_drm(
     Ok(())
 }
 
-pub fn shutdown(data: &mut CalloopData) {
+pub fn shutdown(data: &mut CalloopData) -> Result<(), Box<dyn Error>> {
     let Some(shared) = data.drm_backend.take() else {
-        return;
+        return Ok(());
     };
     let backend = shared.borrow_mut().take();
-    if let Some(mut backend) = backend {
-        backend.input.suspend();
-        backend.device.pause();
-        drop(backend);
-        tracing::info!("recursos DRM/GBM/EGL liberados antes do fechamento da sessão libseat");
+    if let Some(backend) = backend {
+        backend.shutdown()?;
     }
+    Ok(())
 }

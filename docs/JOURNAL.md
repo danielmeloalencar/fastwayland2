@@ -3,6 +3,21 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-28 · @kimi · M0-08
+- Preparada a sonda `scripts/test-m0-08-tty.sh --restore-probe <destino> 2`: uma única sessão, parada automática por SSH, sem atalho físico e sem a terceira sessão que perdeu master. O runner exige frame/VBlank, parada SSH sem watchdog, tentativa de restauração KMS sem erro e retorno ao VT; `restore_probe=ok` não conclui M0-08.
+- O modo completo continua recusado no launcher e no runner. Sintaxe, recusa do modo completo, recusa fora de TTY, simulação da sonda e simulação das três sessões passaram. Nenhuma sonda real foi executada pelo agente; o próximo passo é o usuário rodar somente a sonda e devolver `target/m0-08-tty/latest.tar.gz`.
+
+### 2026-11-28 · @kimi · M0-08
+- Sétima tentativa em `target/m0-08-tty/20261128T194024Z-2843/`: atalho e SSH passaram; a terceira sessão apresentou o cliente, mas perdeu DRM master aos ~6,4s (`Permission denied`), antes do watchdog de 10s. Sem `PauseSession` anterior no log, sem relato de troca manual e sem `result.txt`; a transição ao GDM e o travamento posterior de inputs continuam sem causa conclusiva.
+- Causa de shutdown encontrada na referência e no Smithay 0.7: nosso `device.pause()` tornava o dispositivo inativo e impedia `Drop for AtomicDrmDevice` de tentar restaurar o estado KMS anterior. O notifier também sobrevivia no event loop além do marcador de liberação. Removido o `pause()` da saída normal e o event loop agora é derrubado explicitamente antes do marcador final.
+- Limite da correção: o upstream 0.7 ainda pode falhar com `EINVAL` ao restaurar; o runner agora exige a marca de tentativa e rejeita `Failed to restore previous state`. Não houve ensaio real e não se afirma que a perda de master ou os inputs do GNOME estejam resolvidos. Smithay `=0.7.0` permanece pinado, sem fork nem código GPL copiado.
+- Launcher e runner real agora recusam execução antes de DRM/troca de VT. Recusas e simulação mock das três sessões passaram; M0-08 continua `[!]` e nenhum novo ensaio TTY deve ser solicitado neste estado.
+
+### 2026-11-28 · @kimi · M0-08
+- Correção documental: `viewport-use-como-referencia/` não está mais praticamente vazio; o checkout contém código-fonte Rust/JS, manifests, scripts e documentação. As seções históricas de M0-01 a M0-07 foram marcadas como desatualizadas, sem reescrever as evidências originais das tarefas.
+- Referência DRM consultada em `crates/viewport/src/udev.rs`, `main.rs`, `state/shell_lifecycle.rs`, `scripts/restore-proof.sh` e `docs/RUST-REWRITE.md`: libinput é suspenso/retomado com a sessão e o estado KMS anterior é restaurado explicitamente no teardown, em vez de depender apenas de `Drop`.
+- Limite: a restauração explícita usa o fork Smithay `atomic-exit-restore`; nosso Smithay `=0.7.0` continua pinado e nenhum código GPL foi copiado. A consulta fornece hipóteses de diagnóstico, não evidência de correção do incidente no GNOME nem libera novos ensaios TTY.
+
+### 2026-11-28 · @kimi · M0-08
 - Sexta tentativa: `target/m0-08-tty/20261128T192322Z-12005/`. Atalho, SSH e restaurações intermediárias passaram. Na terceira sessão, o usuário trocou de VT após ~7s ao ver os monitores apagados; o page flip perdeu DRM master (`Permission denied`) e o compositor saiu antes do watchdog de 45s. O `grep` final falhou sem mensagem e não houve `result.txt`.
 - O usuário relatou inputs travados no GDM e lag posterior na sessão principal. Depois do retorno VT3→VT2, não há processo do ensaio retendo DRM/input, a carga está baixa e não surgiram novos erros do GNOME; a causa do lag permanece indeterminada. Não repetir hardware até a sessão estar normal.
 - Watchdog padrão do ensaio reduzido para 10s, instrução da terceira fase movida para antes do KMS e verificações finais agora diagnosticam saída antecipada ou ausência das marcas do watchdog. Simulação completa e `scripts/check.sh` verdes; M0-08 continua `[!]`.
