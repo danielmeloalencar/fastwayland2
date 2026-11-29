@@ -2,6 +2,10 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · M1-09 esclarecimento da 3ª sessão
+- Ensaio `target/m0-08-tty/20261129T182957Z-376468/` **passou** com `result.txt` completo. O usuário relatou que, após a 2ª tela verde, o texto anunciava a 3ª de 10s mas parecia ter voltado ao GNOME. Os logs provam que a 3ª sessão existiu: configuração às 18:30:20.764Z, `scanout ativo` nos CRTCs 72 e 91 às 18:30:21.918Z, watchdog disparado às 18:30:32.001Z (10s). O que aconteceu foi a restauração KMS entre sessões: a 2ª terminou às 18:30:19.396Z e a 3ª assumiu 1,4s depois — nesse intervalo o framebuffer do GNOME aparece e pode ser confundido com o retorno final.
+- Para eliminar a ambiguidade: `fw-testclient` aceita `FW_TESTCLIENT_COLOR=rrggbb` e o runner usa magenta (`ff30ff`) na 3ª sessão. Texto atualizado para "terceira sessão será MAGENTA". Simulações (28), check e build verdes.
+
 ### 2026-11-29 · @opencode · M1-09 correlação de quadro intermitente
 - O usuário repetiu o ensaio: uma passagem completa (`target/m0-08-tty/20261129T175237Z-339012/`), quatro falhas na 1ª sessão. Causa: o relógio de quadros rotulava os convites com `submitted_frames`, que congela quando não há dano; o runner correlacionava VBlank → convite → cliente por ordem estrita. Na passagem boa o número coincidia por sorte de timing; nas demais o cliente confirmava o frame antes do convite com aquele número.
 - Correção: compositor agora rotula os convites com `last_vblank_frame`, que **sempre** corresponde a um VBlank real, e registra `scanout ativo neste CRTC` no primeiro VBlank de cada monitor (com `crtc` no log). O runner correlaciona por número de quadro em vez de ordem de linhas, aceitando as duas sequências, e registra `${nome}_scanout_events=N`.
