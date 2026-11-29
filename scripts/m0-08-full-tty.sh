@@ -44,13 +44,17 @@ done
   exit 1
 }
 session_id="$(loginctl list-sessions --no-legend 2>/dev/null \
-  | awk -v tty="tty$RESTORE_VT" '$7 == tty { print $1; exit }')"
+  | awk -v tty="tty$RESTORE_VT" '{ for (i = 1; i <= NF; i++) if ($i == tty) { print $1; exit } }')"
 session_state="$(loginctl show-session "$session_id" -p State --value 2>/dev/null || true)"
 session_active="$(loginctl show-session "$session_id" -p Active --value 2>/dev/null || true)"
-if [[ -z "$session_id" || "$session_active" != "yes" || -z "$session_state" ]]; then
-  echo "sessão do VT$RESTORE_VT não confirmada como ativa (Active=$session_active State=${session_state:-ausente})" >&2
+# Na TTY de teste a sessão do desktop é Active=no (a VT atual é outra); o que
+# importa é que ela exista e não esteja fechando.
+if [[ -z "$session_id" || -z "$session_state" || "$session_state" == closing ]]; then
+  echo "sessão do VT$RESTORE_VT não confirmada como viva (id=${session_id:-ausente} State=${session_state:-ausente})" >&2
   exit 1
 fi
+printf 'sessao VT%s: id=%s State=%s Active=%s (Active=no é esperado na TTY de teste)\n' \
+  "$RESTORE_VT" "$session_id" "$session_state" "$session_active"
 monitor_dir="$(readlink -f target/m0-08-monitor/latest 2>/dev/null || true)"
 if [[ -z "$monitor_dir" || ! -f "$monitor_dir/journal.log" ]]; then
   echo "AVISO: monitor do host não detectado. Inicie scripts/m0-08-host-monitor.sh start antes do ensaio." >&2
