@@ -259,10 +259,15 @@ start_diagnostics() {
         fuser -v /dev/dri/card0 2>&1 || true
         echo "--- fds relevantes do compositor (pid=$pid) ---"
         lsof -nP -p "$pid" 2>/dev/null | grep -E "card0|event[0-9]|seatd|wayland|dbus" || true
+        echo "--- clientes DRM (se debugfs acessível) ---"
+        cat /sys/kernel/debug/dri/*/clients 2>&1 || true
         echo "--- journal do sistema (sem privileges especiais) ---"
         journalctl -q --no-pager --since "@$started_at" -o short-iso 2>&1 \
           | grep -E -i "$marker|logind|seatd|gdm|gnome-shell|drm|nvidia|vt|tty|libinput" \
           | tail -n 80 || true
+        echo "--- journal systemd-logind (pode ser restrito ao usuário) ---"
+        journalctl -q --no-pager --since "@$started_at" -o short-iso \
+          _COMM=systemd-logind 2>&1 | tail -n 80 || true
       } >> "$log" 2>&1
       sleep 0.2
     done
@@ -360,6 +365,8 @@ start_case() {
   if [[ "${FW_DRM_STRACE:-0}" == "1" ]]; then
     command -v strace >/dev/null || { echo "strace solicitado mas ausente" >&2; return 1; }
     trace=(strace -f -yy -e trace=ioctl -o "$EVIDENCE/$name.strace")
+    printf '%s_strace_wrapper=on file=%s\n' "$name" "$EVIDENCE/$name.strace" \
+      >> "$EVIDENCE/progress.txt"
   fi
   setsid env RUST_LOG=fw_compositor=debug,smithay=info,smithay::backend::drm::device::atomic=debug,smithay::backend::session=debug \
     "${trace[@]}" "$BIN" --backend drm --control-socket "$CURRENT_CONTROL" \

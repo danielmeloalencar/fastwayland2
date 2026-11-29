@@ -3,6 +3,10 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Revisão confirmou que `device.pause()` já é incondicional no teardown (`restore` → `pause` → `drop(surface)` → `return result`), sem o gating antigo em `result.is_ok()`. Também confirmou que os opt-ins chegam ao compositor: launcher repassa `LIBSEAT_BACKEND`/`FW_DRM_STRACE` ao runner, e o runner usa `setsid env ... [strace ...] "$BIN"`. Com `strace`, `CURRENT_PID` continua sendo o líder do grupo (strace/setsid), então watchdog e cleanup usam o grupo correto.
+- Preparação extra para a sonda SSH autorizada: `build.log` registra `strace` e `libseat_backend`, `progress.txt` registra o wrapper, e o diagnóstico amostra `/sys/kernel/debug/dri/*/clients` e o journal de `systemd-logind` (quando o usuário tiver acesso). Autorizada uma execução `--restore-probe` com `FW_DRM_STRACE=1`; ensaio completo de três sessões segue bloqueado. Nenhum hardware foi tocado pelo agente.
+
+### 2026-11-29 · @opencode · M0-08
 - Análise recebida separou dois `EPERM`: (a) `SET/DROP_MASTER` falha por design quando o fd vem via libseat/logind/seatd — o daemon é o dono do master; (b) `clear_state`/`set_crtc`/page flip falham quando o fd deixa de ser master corrente. O `acquire_master_lock()` explícito no shutdown era falso caminho e foi removido; o `DrmDeviceFd::new` continua decidindo `privileged` e o Smithay não tenta master nesse modo.
 - Teardown invertido: restaurar o KMS ainda com o dispositivo ativo, depois `device.pause()` e só então `drop(surface)`. Isso evita que o `Drop` da superfície rode `clear_state` (segundo modeset) por cima da restauração, mesmo quando ela falha. Nenhuma pré-condição fatal de master voltou ao init.
 - Runner: watchdog só faz `chvt` depois de confirmar que o compositor saiu; diagnóstico passou a amostrar `seatd`/`systemd-logind`, `/run/seatd.sock` e `LIBSEAT_BACKEND`, e `RUST_LOG` inclui `smithay::backend::session=debug`. `FW_DRM_STRACE=1` e `FW_DRM_LIBSEAT_BACKEND=<logind|seatd>` são opcionais e nunca ligados por padrão, pois mudam o comportamento.

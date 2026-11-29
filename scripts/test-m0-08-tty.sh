@@ -176,6 +176,8 @@ trap 'exit 143' TERM
   echo "restore_vt=$RESTORE_VT"
   echo "mode=$MODE"
   echo "watchdog_seconds=${FW_DRM_WATCHDOG_SECONDS:-10}"
+  echo "strace=${FW_DRM_STRACE:-0}"
+  echo "libseat_backend=${FW_DRM_LIBSEAT_BACKEND:-auto}"
   cargo build -p fw-compositor -p fw-testclient
 } 2>&1 | tee "$RUN_DIR/build.log"
 
