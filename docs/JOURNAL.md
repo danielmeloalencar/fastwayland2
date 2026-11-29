@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-06
+- Decoração em produção segundo ADR-005: globals xdg-decoration/KDE sempre visíveis, config `auto|server|client`; `auto` dá SSD a quem negocia xdg-decoration sem pedir (Qt), honra `ClientSide` de quem pede (Chromium), ignora `unset_mode` do Qt para não trocar o modo e não reconfigura em `request_mode` KDE (evita o loop medido em M0-09). Quem não negocia fica `client`.
+- Snapshot real via fw-ipc v1: compositor publica janelas com `decorations`, host entrega `window.fw.receive(json)` no WebView, SDK aplica em `WindowState`. Evidência `target/m1-06/decorations5/`: `gnome_decorations=client`, `qt_decorations=server`, `sdk_snapshot=ok`. Teste unitário no fw-mock cobre o mapeamento.
+- Limitações: `wm_capabilities`, bounds/estados tiled, xdg-toplevel-drag e política JS por janela seguem para M2. Referência GPL consultada só para contraste, sem código copiado. `scripts/check.sh` verde; STATUS regenerado; próxima M1-07 (corretude CSD).
+
 ### 2026-11-29 · @opencode · done M1-05
 - Oclusão e transação de geometria migradas para o caminho de produção: compositor entende `ShellMessage::Holes` e `Command::SetGeometry`/`Ack` do `fw-ipc` v1 (mensagens legadas dos spikes seguem aceitas); `surface_under` ignora o plano do shell dentro de um buraco. Host encaminha `holes` pela ponte `fw`; SDK publica buracos e envia `setGeometry`+`ack` em `requestAnimationFrame`.
 - Evidência `target/m1-05/production2/`: `holes_production=ok`, `geometry_production=ok`, `client_survived=ok`; serial 12 aplicado no commit do shell (request→apply 336 µs, ack→apply 233 µs). Referência GPL consultada para hit-test/publicação de retângulos, sem código copiado.
