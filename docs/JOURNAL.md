@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-05
+- Oclusão e transação de geometria migradas para o caminho de produção: compositor entende `ShellMessage::Holes` e `Command::SetGeometry`/`Ack` do `fw-ipc` v1 (mensagens legadas dos spikes seguem aceitas); `surface_under` ignora o plano do shell dentro de um buraco. Host encaminha `holes` pela ponte `fw`; SDK publica buracos e envia `setGeometry`+`ack` em `requestAnimationFrame`.
+- Evidência `target/m1-05/production2/`: `holes_production=ok`, `geometry_production=ok`, `client_survived=ok`; serial 12 aplicado no commit do shell (request→apply 336 µs, ack→apply 233 µs). Referência GPL consultada para hit-test/publicação de retângulos, sem código copiado.
+- Limitações: recorte evenodd permanece no DOM (`Window.Frame`); mirror holes/`Window.Preview` ficam para M2-11. `scripts/check.sh` verde; STATUS regenerado; próxima M1-06.
+
 ### 2026-11-29 · @opencode · done M1-04
 - Stubs `.d.ts` da M0-01 removidos: tipos públicos agora em `packages/react/src/types.ts` e runtime em `index.ts`; `fast-wayland` aponta `types` para os `.ts` reais. Store imutável com `useSyncExternalStore`, componentes base, hooks, `layouts.ts`/`snap.ts` e `fw-mock` reexportando também os helpers `mockState/mockWindow/onCommand/resetMockState`.
 - `pnpm -r typecheck` verde incluindo north-star; `pnpm -r test` verde: 3 testes em `docs/spec/north-star/src/mock.test.tsx` (AppWindow SSD + Taskbar renderizados com `renderToStaticMarkup`, CSD só `Window.Surface`, comandos chegando ao mock) e 4 no fw-mock. `react-dom@18.3.1`/`@types/react-dom@18.3.7` adicionados só para dev/test.
