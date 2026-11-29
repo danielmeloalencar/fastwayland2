@@ -55,10 +55,15 @@ Toda tarefa que dá ao compositor uma capacidade nova entrega **juntas**: (C) Ru
 3. Crie `tasks/<ID>.md` a partir de `tasks/_TEMPLATE.md`.
 3b. **Consulte a referência:** busque em `viewport-use-como-referencia/` como cada parte da
     tarefa foi resolvida e preencha "Referência consultada" em `tasks/<ID>.md` antes de codar.
-4. Implemente em branch `task/<ID>`; commits `<ID>: …`.
-5. Rode `scripts/check.sh` (verde obrigatório; também detecta STATUS desatualizado sem regravá-lo). Testes que exigem GPU/TTY: `scripts/hw-test.sh`, com evidência no log da tarefa. Conformidade: `scripts/conformance.sh`. Contrato, logs e segurança dos runners: `scripts/README.md`.
-6. Feche: `[x]`, `python3 scripts/status.py` (regenera STATUS), entrada no JOURNAL, commit `done: <ID>`.
-7. Travou: troque para `[!]`, registre sintoma/hipóteses/tentativas no JOURNAL, crie tarefa filha se preciso.
+4. **Base da branch:** atualize `master` com a última task concluída e crie `task/<ID>` a partir desse `master`
+   (`git checkout master && git merge --ff-only task/<última>`; rode `scripts/check.sh`). Nunca crie uma
+   branch de task filha de outra `task/*`: isso empilha o trabalho e deixa `master` parado no contrato inicial.
+5. Implemente em branch `task/<ID>`; commits `<ID>: …`.
+6. Rode `scripts/check.sh` (verde obrigatório; também detecta STATUS desatualizado sem regravá-lo). Testes que exigem GPU/TTY: `scripts/hw-test.sh`, com evidência no log da tarefa. Conformidade: `scripts/conformance.sh`. Contrato, logs e segurança dos runners: `scripts/README.md`.
+7. Feche: `[x]`, `python3 scripts/status.py` (regenera STATUS), entrada no JOURNAL, commit `done: <ID>`.
+   Integre em seguida: `git checkout master && git merge --ff-only task/<ID> && scripts/check.sh`.
+   As branches `task/*` **não são apagadas** sem autorização: ficam como histórico/auditoria. Push é feito pelo humano.
+8. Travou: troque para `[!]`, registre sintoma/hipóteses/tentativas no JOURNAL, crie tarefa filha se preciso.
 Trabalho novo descoberto vai para o ROADMAP (formato abaixo), nunca para TODOs soltos.
 
 Formato de linha (validado por `status.py --check`):
@@ -70,6 +75,7 @@ Formato de linha (validado por `status.py --check`):
 - API nova documentada em `docs/spec/SDK-API.md`; mock atualizado.
 - PROTOCOLS/COMPAT atualizados quando aplicável.
 - STATUS e JOURNAL atualizados. Sem `todo!()`/`unimplemented!()`/`unwrap()` novos em runtime.
+- Branch da task integrada em `master` com `git merge --ff-only` e `scripts/check.sh` verde após o merge; branches antigas preservadas para auditoria.
 - Seção "Referência consultada" preenchida na tarefa.
 
 ## Regras de engenharia
