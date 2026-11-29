@@ -32,7 +32,7 @@ scripts/hw-test.sh
 FW_HW_TIMEOUT=20m scripts/hw-test.sh
 ```
 
-Os binários podem ser substituídos por `FW_COMPOSITOR_BIN`, `FW_TESTCLIENT_BIN` e `FW_SHELL_HOST_BIN`; seus caminhos padrão ficam em `target/debug/`. Os casos M0-05, M0-06 e M0-07 usam os três no backend aninhado: validam, respectivamente, alpha/input, z-order/oclusão/hit-test e 120 transações de geometria com captura quadro a quadro. A M0-07 também faz uma segunda execução sem readback para medir a latência da transação separadamente. `m0-08-control-winit.sh` faz regressão do controle remoto e do socket `0600` sem alegar cobertura DRM.
+Os binários podem ser substituídos por `FW_COMPOSITOR_BIN`, `FW_TESTCLIENT_BIN` e `FW_SHELL_HOST_BIN`; seus caminhos padrão ficam em `target/debug/`. Os casos M0-05, M0-06 e M0-07 usam os três no backend aninhado: validam, respectivamente, alpha/input, z-order/oclusão/hit-test e 120 transações de geometria com captura quadro a quadro. A M0-07 também faz uma segunda execução sem readback para medir a latência da transação separadamente. `m0-08-control-winit.sh` faz regressão do controle remoto e do socket `0600` sem alegar cobertura DRM. `m0-09-csd-ssd.sh` roda o spike CSD/SSD aninhado com gnome-text-editor, evince, kate e google-chrome: ativa a instrumentação com `FW_CSD_SPIKE=1`, injeta estados/ponteiro pelo socket de controle, grava logs `WAYLAND_DEBUG` por app e produz `matrix.md`/`result.txt` via `scripts/lib/m0_09_analyze.py`. Não toca DRM/VT; os comandos extras do socket são recusados sem a variável do spike.
 
 ### Sonda instrumentada M0-08 — ensaio completo SUSPENSO
 
