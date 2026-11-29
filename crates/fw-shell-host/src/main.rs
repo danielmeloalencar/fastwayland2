@@ -109,7 +109,11 @@ impl ShellContent {
                 let rect = rect.borrow();
                 vec![scene::Rect::new(rect.x, rect.y, rect.width, 12).to_cairo()]
             }
-            Self::Bundle => vec![],
+            // O bundle é a página inteira do shell: precisa receber
+            // ponteiro/teclado em toda a superfície. Os buracos publicados
+            // pelo JS são aplicados pelo compositor em `surface_under`, que
+            // desvia o input para os clientes sob o plano do shell.
+            Self::Bundle => vec![RectangleInt::new(0, 0, width, height)],
         }
     }
 
@@ -524,4 +528,15 @@ fn write_metrics(
         ),
     )?;
     fs::rename(temporary, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundle_receives_input_on_the_whole_surface() {
+        let regions = ShellContent::Bundle.input_regions(1280, 800);
+        assert_eq!(regions, vec![RectangleInt::new(0, 0, 1280, 800)]);
+    }
 }

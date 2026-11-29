@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type HTMLAttributes,
   type ReactNode,
 } from "react";
@@ -121,8 +122,11 @@ export interface DesktopState {
   activeWindowId: string | null;
   decorations: DesktopOptions["decorations"];
   onWindowRequest?: DesktopOptions["onWindowRequest"];
+  session: { locked: boolean; user: string; idle: boolean };
   events: EventRecord[];
 }
+
+const DEFAULT_SESSION = { locked: false, user: "user", idle: false };
 
 let state: DesktopState = {
   windows: [],
@@ -132,6 +136,7 @@ let state: DesktopState = {
   activeWindowId: null,
   decorations: undefined,
   onWindowRequest: undefined,
+  session: { ...DEFAULT_SESSION },
   events: [],
 };
 
@@ -197,6 +202,7 @@ export interface WireSnapshot {
   windows?: WireWindow[];
   outputId?: string;
   workArea?: Rect;
+  session?: Partial<DesktopState["session"]>;
 }
 
 /** Aplica um snapshot do compositor ao store (ponte fw.receive). */
@@ -210,7 +216,10 @@ export function applySnapshot(snapshot: WireSnapshot): void {
     geometry: window.geometry,
     decorations: window.decorations ?? "client",
   }));
-  setMockState({ windows });
+  const session = snapshot.session
+    ? { ...state.session, ...snapshot.session }
+    : state.session;
+  setMockState({ windows, session });
 }
 
 /** Entrega eventos do compositor à política do desktop e ao store de testes. */
@@ -292,6 +301,7 @@ export function resetMockState(): void {
     activeWindowId: null,
     decorations: undefined,
     onWindowRequest: undefined,
+    session: { ...DEFAULT_SESSION },
     events: [],
   };
   notify();
@@ -414,18 +424,24 @@ export const Shell = {
   },
 };
 
+const FULL_OUTPUT: CSSProperties = { position: "absolute", inset: 0 };
+
 export const Outputs: (props: { children?: ReactNode }) => ReactNode = ({ children }) => {
   const outputs = useOutputs();
-  if (outputs.length === 0) return createElement("div", null, children);
+  if (outputs.length === 0) return createElement("div", { style: FULL_OUTPUT }, children);
   return createElement(
     "div",
-    { className: "fw-outputs" },
+    { className: "fw-outputs", style: FULL_OUTPUT },
     outputs.map((output) => createElement(OutputContext.Provider, { key: output.id, value: output }, children)),
   );
 };
 
 export const Desktop: React.ComponentType<DesktopProps> = ({ children, onDropFiles: _onDropFiles, ...props }) =>
-  createElement("div", { ...props, className: cx("fw-desktop", props.className) }, children);
+  createElement("div", {
+    ...props,
+    className: cx("fw-desktop", props.className),
+    style: { ...FULL_OUTPUT, ...props.style },
+  }, children);
 
 export const WindowLayer: (props: {
   layout?: Layout;
@@ -445,7 +461,7 @@ export const WindowLayer: (props: {
   );
   return createElement(
     "div",
-    { className: "fw-window-layer" },
+    { className: "fw-window-layer", style: FULL_OUTPUT },
     visible.map((window) => {
       const rect = window.geometry;
       const style = {
@@ -555,21 +571,44 @@ export const ResizeHandles: React.ComponentType<HTMLAttributes<HTMLDivElement> &
   );
 };
 
+const LAYER_STYLES: Record<
+  "bottom" | "top" | "left" | "right" | "fill" | "center" | "overlay",
+  CSSProperties
+> = {
+  bottom: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  top: { position: "absolute", left: 0, right: 0, top: 0 },
+  left: { position: "absolute", top: 0, bottom: 0, left: 0 },
+  right: { position: "absolute", top: 0, bottom: 0, right: 0 },
+  fill: { position: "absolute", inset: 0 },
+  center: { position: "absolute", inset: 0, display: "grid", placeItems: "center" },
+  overlay: { position: "absolute", inset: 0 },
+};
+
 export const Layer: React.ComponentType<HTMLAttributes<HTMLDivElement> & {
   position: "bottom" | "top" | "left" | "right" | "fill" | "center" | "overlay";
   exclusiveZone?: number;
   keyboard?: "none" | "on-demand" | "exclusive";
   passthrough?: boolean;
 }> = ({ position, exclusiveZone: _zone, keyboard: _keyboard, passthrough: _passthrough, ...props }) =>
-  createElement("div", { ...props, "data-layer": position, className: cx("fw-layer", props.className) }, props.children);
+  createElement("div", {
+    ...props,
+    "data-layer": position,
+    className: cx("fw-layer", props.className),
+    style: { ...LAYER_STYLES[position], ...props.style },
+  }, props.children);
 
 export const Overlay: React.ComponentType<{ children?: ReactNode; onDismiss(): void; dim?: boolean }> = ({ children, onDismiss, dim }) =>
   createElement("div", { className: "fw-overlay", "data-dim": dim ? "true" : "false", onClick: onDismiss, onKeyDown: (event: React.KeyboardEvent) => {
     if (event.key === "Escape") onDismiss();
   } }, children);
 
-export const Lock: React.ComponentType<{ children?: ReactNode }> = ({ children }) =>
-  createElement("div", { className: "fw-lock" }, children);
+export const Lock: React.ComponentType<{ children?: ReactNode }> = ({ children }) => {
+  const { locked } = useSession();
+  // O bloqueio é um plano do compositor (comportamento confirmado na
+  // referência), não um overlay sempre presente na página do shell.
+  if (!locked) return null;
+  return createElement("div", { className: "fw-lock" }, children);
+};
 
 export const Widget: React.ComponentType<{ children?: ReactNode; position: Point; onMove(position: Point): void }> = ({ children, position, onMove }) =>
   createElement("div", { className: "fw-widget", style: { left: position.x, top: position.y }, onPointerMove: (event: React.PointerEvent) => onMove({ x: event.clientX, y: event.clientY }) }, children);
@@ -823,10 +862,15 @@ export function useSession(): {
   user: { name: string; fullName: string; avatar?: string };
   logout(): void; suspend(): void; reboot(): void; powerOff(): void;
 } {
-  const [locked, setLocked] = useState(false);
+  const session = useStore((snapshot) => snapshot.session);
+  const [override, setOverride] = useState<boolean | null>(null);
+  const locked = override ?? session.locked;
   return {
-    locked, lock: () => setLocked(true), unlock: async () => { setLocked(false); return true; },
-    user: { name: "user", fullName: "User" }, logout() {}, suspend() {}, reboot() {}, powerOff() {},
+    locked,
+    lock: () => setOverride(true),
+    unlock: async () => { setOverride(false); return true; },
+    user: { name: session.user || "user", fullName: session.user || "User" },
+    logout() {}, suspend() {}, reboot() {}, powerOff() {},
   };
 }
 export function useAudio(): {

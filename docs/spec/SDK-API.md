@@ -245,7 +245,7 @@ function useNotifications(): {
 Os formatos de `App.actions` e `Notification.timestamp` serão especializados quando os respectivos serviços forem implementados; os stubs da M0-01 não os definem prematuramente.
 
 ### 5.3 Serviços de sessão e sistema
-- `useSession()` — `{ locked, lock(), unlock(password): Promise<boolean>, user: {name, fullName, avatar?}, logout(), suspend(), reboot(), powerOff() }`.
+- `useSession()` — `{ locked, lock(), unlock(password): Promise<boolean>, user: {name, fullName, avatar?}, logout(), suspend(), reboot(), powerOff() }`. `locked` e `user` vêm do slice `session` do snapshot do compositor; `lock()`/`unlock()` são overrides locais até o `ext-session-lock` real (M3-05). `<Lock>` renderiza seus filhos somente quando `locked` é verdadeiro.
 - `useAudio()` `{ volume, muted, setVolume(value: number), setMuted(value: boolean), outputs, inputs, setDefaultOutput(id: string) }` · `useBrightness()` `{ value, setValue(value: number), available }` · `useNetwork()` `{ wifi: { enabled, connected, ssid?, strength?, networks, setEnabled(value: boolean), connect(ssid: string) }, ethernet: { connected } }` · `useBluetooth()` `{ enabled, setEnabled(value: boolean), devices }` · `useBattery()` `{ present, percent, charging, timeToEmpty?, profile, setProfile(profile: string) }` · `useMedia()` `{ player?, title?, artist?, art?, playing, play/pause/next/previous }` · `useClipboard()` `{ history, copy(text: string), clear() }` · `useScreenshot()` `{ capture({ target: "region"|"window"|"output", copyToClipboard? }): Promise<string> }`.
 
 ## 6. `fast-wayland/snap`
