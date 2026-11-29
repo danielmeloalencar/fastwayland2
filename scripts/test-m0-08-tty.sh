@@ -93,6 +93,7 @@ SSH_TARGET=''
 SSH_CONTROL_DIR=''
 SSH_CONTROL_PATH=''
 SSH_MASTER_STARTED=0
+KBD_ORIGINAL=''
 if [[ "$MODE" == "local-shortcut" ]]; then
   RESTORE_VT="${1:-${FW_DRM_RESTORE_VT:-2}}"
 else
@@ -168,10 +169,19 @@ stop_ssh_master() {
   fi
 }
 
+restore_kbd() {
+  if [[ -n "$KBD_ORIGINAL" ]]; then
+    sudo -n python3 "$ROOT/scripts/m0-08-kbdmode.py" set "$KBD_ORIGINAL" \
+      >"$RUN_DIR/kbd-restore.log" 2>&1 || true
+    KBD_ORIGINAL=''
+  fi
+}
+
 finalize() {
   local status=$?
   trap - EXIT INT TERM
   set +e
+  restore_kbd
   stop_ssh_master
   [[ "$status" -ne 0 || -f "$RESULT" ]] || status=1
   tar -czf "$ARCHIVE" -C "$RUN_ROOT" "$RUN_ID" || status=1
@@ -276,6 +286,24 @@ A sonda real começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
 EOF
 fi
 sleep 5
+
+# Modos que usam atalho físico precisam K_OFF: sem isso o console do kernel
+# também vê Ctrl+Alt+Shift+Esc e o logind interpreta como SAK, iniciando o GDM.
+if [[ "$MODE" == "full" || "$MODE" == "local-shortcut" ]]; then
+  command -v sudo >/dev/null || { echo "sudo ausente (necessário para K_OFF)" >&2; exit 1; }
+  command -v python3 >/dev/null || { echo "python3 ausente (necessário para K_OFF)" >&2; exit 1; }
+  sudo -v || { echo "sudo interativo falhou; K_OFF não aplicado" >&2; exit 1; }
+  KBD_ORIGINAL="$(sudo python3 "$ROOT/scripts/m0-08-kbdmode.py" get)" || {
+    echo "não foi possível ler o modo de teclado do console" >&2
+    exit 1
+  }
+  printf 'kbd_mode_before=%s\n' "$KBD_ORIGINAL" | tee "$RUN_DIR/kbd-mode.txt"
+  sudo python3 "$ROOT/scripts/m0-08-kbdmode.py" off \
+    >>"$RUN_DIR/kbd-mode.txt" 2>&1 || {
+      echo "não foi possível aplicar K_OFF" >&2
+      exit 1
+    }
+fi
 
 set +e
 RUNNER_ENV=(

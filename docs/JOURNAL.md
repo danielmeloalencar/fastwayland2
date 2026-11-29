@@ -3,6 +3,10 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Causa raiz finalmente identificada com o monitor root em `target/m0-08-tty/20261129T050900Z-28913/` + `target/m0-08-monitor/20261129T050750Z-27033/`: as três sessões terminaram com `exit_status=0`, restauração KMS OK e backend logind provado, mas no instante do atalho da 1ª sessão o journal registrou `Secure Attention Key sequence pressed on seat seat0` (`05:09:20.540060Z`) 134 µs antes do log do compositor (`05:09:20.540194Z`). O GDM nasceu ali (`c2`/`6`) e `session_stability=FAIL`. Não era perda de master: o console do kernel também recebia Ctrl+Alt+Shift+Esc e o logind interpretava como SAK.
+- Correção preparada, sem hardware: `scripts/m0-08-kbdmode.py` lê/altera KDSKBMODE via ctypes/ioctl; o launcher aplica `K_OFF` no VT antes dos modos com atalho físico (`full`/`local-shortcut`) e restaura o modo original no `finalize`. Assim o kernel/logind não vê a combinação e o GDM não é disparado. Pré-voo do monitor root já validado pelo usuário (`monitor_validation=ok`). Nenhuma nova execução foi autorizada ainda.
+
+### 2026-11-29 · @opencode · M0-08
 - Reestruturação preparada para revisão, sem hardware: removidos `restore_vt between_*` e os `sleep 3` entre sessões — as três sessões agora são consecutivas no VT de teste, sem estressar o handoff VT2→VT3 com o mutter. A restauração final tenta `loginctl activate <sessão-do-VT2>` (SwitchTo coordenado) antes do `chvt`, com fallback. Marcadores `vt_handoff=final_only` e `method=` registrados; testes mock atualizados para exigir ausência de `origin=between_*`. Nenhuma execução real foi autorizada.
 
 ### 2026-11-29 · @opencode · M0-08
