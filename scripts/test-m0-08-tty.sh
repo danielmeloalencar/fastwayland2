@@ -5,19 +5,22 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
   cat <<'EOF'
-Uso:
+Uso (padrão = sonda de uma sessão):
   scripts/test-m0-08-tty.sh --local-shortcut [VT-do-desktop]
   scripts/test-m0-08-tty.sh --restore-probe [usuario@IP-deste-computador] [VT-do-desktop]
-  scripts/test-m0-08-tty.sh [usuario@IP-deste-computador] [VT-do-desktop]
 
-Sondas de uma sessão (o ensaio completo permanece bloqueado):
+Ensaio completo (3 sessões) exige DUPLA confirmação:
+  FW_DRM_TTY_FULL=1 scripts/test-m0-08-tty.sh --full [usuario@IP] [VT-do-desktop]
+  Recomendado: FW_DRM_LIBSEAT_BACKEND=logind FW_DRM_TTY_FULL=1 ... --full ...
+
   --local-shortcut  sem SSH: ao ver a tela verde, pressione Ctrl+Alt+Shift+Esc.
-                    Use quando não houver outra máquina; watchdog é a contingência.
   --restore-probe   encerra automaticamente por SSH; exige destino neste host.
+  --full            modo completo; não funciona sem FW_DRM_TTY_FULL=1.
 
 Execute depois de entrar em uma TTY livre (por exemplo, Ctrl+Alt+F3).
-O VT de restauração padrão é 2. Cada sonda verifica frame/VBlank, saída e
-restauração KMS. O feedback fica em target/m0-08-tty/latest.tar.gz.
+O VT de restauração padrão é 2. Sondas verificam frame/VBlank, saída e
+restauração KMS; o modo completo cobre atalho, SSH e watchdog. O feedback
+fica em target/m0-08-tty/latest.tar.gz.
 EOF
 }
 
@@ -25,26 +28,41 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   usage
   exit 0
 fi
-MODE=full
+MODE=restore-probe
 case "${1:-}" in
   --restore-probe) MODE=restore-probe; shift ;;
   --local-shortcut) MODE=local-shortcut; shift ;;
+  --full) MODE=full; shift ;;
 esac
+if [[ "${FW_DRM_TTY_FULL:-0}" == "1" && "$MODE" != "full" ]]; then
+  echo "FW_DRM_TTY_FULL=1 sem --full; use --full ou desmarque a variável" >&2
+  exit 2
+fi
+if [[ "$MODE" == "full" && "${FW_DRM_TTY_FULL:-0}" != "1" ]]; then
+  cat >&2 <<'EOF'
+O modo completo exige dupla confirmação: --full E FW_DRM_TTY_FULL=1.
+Sem isso o default é a sonda de uma sessão. Nada foi executado.
+EOF
+  exit 1
+fi
 max_args=2
 [[ "$MODE" == "local-shortcut" ]] && max_args=1
 if [[ $# -gt $max_args ]]; then
   usage >&2
   exit 2
 fi
-if [[ "$MODE" != "restore-probe" && "$MODE" != "local-shortcut" ]]; then
-  cat >&2 <<'EOF'
-O ensaio completo M0-08 continua bloqueado. Execute primeiro uma sonda:
-  scripts/test-m0-08-tty.sh --local-shortcut 2
-  scripts/test-m0-08-tty.sh --restore-probe usuario@IP-deste-computador 2
-A primeira usa atalho físico e watchdog; a segunda sai automaticamente por SSH.
-Nenhum build, autenticação, DRM ou troca de VT foi executado.
-EOF
-  exit 1
+if [[ "$MODE" == "full" ]]; then
+  if [[ $# -lt 1 || -z "${FW_DRM_SSH_TARGET:-}" ]]; then
+    echo "o modo completo exige o destino SSH deste host" >&2
+    exit 2
+  fi
+elif [[ "$MODE" == "restore-probe" ]]; then
+  :
+else
+  if [[ $# -gt 1 ]]; then
+    echo "a sonda local aceita apenas o VT de restauração" >&2
+    exit 2
+  fi
 fi
 
 TTY_DEVICE="$(tty 2>/dev/null || true)"
@@ -56,6 +74,7 @@ Este launcher só pode ser executado em uma TTY física livre.
    scripts/test-m0-08-tty.sh --local-shortcut 2
    (sem outra máquina: pressione Ctrl+Alt+Shift+Esc ao ver a tela verde)
    ou, se houver SSH, --restore-probe usuario@IP-deste-computador 2
+   Modo completo: FW_DRM_TTY_FULL=1 ... --full usuario@IP 2
 Use --help para mais detalhes. Nada foi alterado nem nenhum VT foi trocado.
 EOF
   exit 1
@@ -158,7 +177,9 @@ finalize() {
   ln -sfnT "$RUN_ID.tar.gz" "$RUN_ROOT/latest.tar.gz" || status=1
   printf '\n============================================================\n'
   if [[ "$status" -eq 0 && -f "$RESULT" ]]; then
-    if [[ "$MODE" == "local-shortcut" ]]; then
+    if [[ "$MODE" == "full" ]]; then
+      echo "M0-08: ENSAIO COMPLETO PASSOU (atalho + SSH + watchdog)."
+    elif [[ "$MODE" == "local-shortcut" ]]; then
       echo "M0-08: SONDA LOCAL COM ATALHO PASSOU; o ensaio completo continua bloqueado."
     else
       echo "M0-08: SONDA DE RESTAURAÇÃO PASSOU; o ensaio completo continua bloqueado."
@@ -221,7 +242,16 @@ EOF
   echo "ssh_control_master=ok" | tee "$RUN_DIR/ssh-auth-ok.txt"
 fi
 
-if [[ "$MODE" == "local-shortcut" ]]; then
+if [[ "$MODE" == "full" ]]; then
+  cat <<EOF
+
+MODO COMPLETO começa em 5 segundos: TRÊS sessões TTY. Ctrl+C cancela antes de
+abrir DRM. Na 1ª tela verde, aguarde ~2s e pressione APENAS Ctrl+Alt+Shift+Esc.
+Não troque de VT manualmente, mesmo se os monitores apagarem. Nas próximas duas
+sessões não toque nada: SSH e watchdog encerram automaticamente. Há 3s de VT2
+entre elas; não interaja nesses intervalos. Se algo falhar, pare e envie os logs.
+EOF
+elif [[ "$MODE" == "local-shortcut" ]]; then
   cat <<EOF
 
 A sonda local começará em 5 segundos. Ctrl+C cancela antes de abrir DRM.
@@ -254,7 +284,13 @@ RUNNER_ENV=(
   "FW_SUITE_LOG_DIR=$RUN_DIR"
   "FW_SUITE_TEST_NAME=m0-08-drm-tty.sh"
 )
-if [[ "$MODE" == "local-shortcut" ]]; then
+if [[ "$MODE" == "full" ]]; then
+  RUNNER_ENV+=(
+    "FW_DRM_TTY_FULL=1"
+    "FW_DRM_SSH_TARGET=$SSH_TARGET"
+    "FW_DRM_SSH_CONTROL_PATH=$SSH_CONTROL_PATH"
+  )
+elif [[ "$MODE" == "local-shortcut" ]]; then
   RUNNER_ENV+=("FW_DRM_LOCAL_SHORTCUT_ONLY=1")
 else
   RUNNER_ENV+=(
@@ -263,10 +299,12 @@ else
     "FW_DRM_SSH_CONTROL_PATH=$SSH_CONTROL_PATH"
   )
 fi
-# Diagnóstico opcional, nunca ligado por padrão: forçar backend libseat ou
-# capturar ioctls muda o comportamento e exige decisão explícita.
+# Forçar backend libseat muda o comportamento e exige decisão explícita.
 if [[ -n "${FW_DRM_LIBSEAT_BACKEND:-}" ]]; then
   RUNNER_ENV+=("LIBSEAT_BACKEND=$FW_DRM_LIBSEAT_BACKEND")
+fi
+if [[ -n "${FW_DRM_LIBSEAT_LOG_LEVEL:-}" ]]; then
+  RUNNER_ENV+=("LIBSEAT_LOG_LEVEL=$FW_DRM_LIBSEAT_LOG_LEVEL")
 fi
 if [[ -n "${FW_DRM_STRACE:-}" ]]; then
   RUNNER_ENV+=("FW_DRM_STRACE=$FW_DRM_STRACE")

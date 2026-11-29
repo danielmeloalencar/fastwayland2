@@ -12,19 +12,32 @@ mkdir -p "$EVIDENCE"
 chmod 0700 "$EVIDENCE"
 
 LOCAL_SHORTCUT_ONLY="${FW_DRM_LOCAL_SHORTCUT_ONLY:-0}"
+FULL_MODE="${FW_DRM_TTY_FULL:-0}"
+PROBE_ONLY="${FW_DRM_RESTORE_PROBE_ONLY:-0}"
+SIMULATION="${FW_DRM_TTY_SIMULATION:-0}"
 if [[ "${FW_DRM_TTY_TEST:-0}" != "1" ]]; then
   echo "SKIP: ensaio destrutivo de VT não solicitado; defina FW_DRM_TTY_TEST=1 em uma TTY livre."
   echo "Também são obrigatórios FW_DRM_RESTORE_VT, Ctrl+Alt+Shift+Esc físico e watchdog."
   exit 77
 fi
-if [[ "${FW_DRM_TTY_SIMULATION:-0}" != "1" \
-  && "${FW_DRM_RESTORE_PROBE_ONLY:-0}" != "1" \
-  && "$LOCAL_SHORTCUT_ONLY" != "1" ]]; then
+if [[ "$SIMULATION" != "1" && "$PROBE_ONLY" != "1" \
+  && "$LOCAL_SHORTCUT_ONLY" != "1" && "$FULL_MODE" != "1" ]]; then
   cat >&2 <<'EOF'
-O ensaio DRM/TTY completo continua bloqueado. Nenhum VT foi trocado.
+Modo não selecionado. Default = sonda de uma sessão; o completo exige opt-in.
 Use scripts/test-m0-08-tty.sh --restore-probe (uma sessão, parada por SSH) ou
 --local-shortcut (uma sessão, sem SSH: atalho físico + watchdog).
+Para três sessões: FW_DRM_TTY_FULL=1 ... --full (somente com supervisão).
 EOF
+  exit 1
+fi
+# Nunca misturar modos reais. `simulation` é apenas o harness de mocks e pode
+# acompanhar um modo (ou, sozinho, exercitar o fluxo completo com mocks).
+selected=0
+for flag in "$PROBE_ONLY" "$LOCAL_SHORTCUT_ONLY" "$FULL_MODE"; do
+  [[ "$flag" == "1" ]] && selected=$((selected + 1))
+done
+if (( selected > 1 )) || [[ "$SIMULATION" != "1" && "$selected" != "1" ]]; then
+  echo "modos DRM/TTY conflitantes ou ausentes (simulation=$SIMULATION probe=$PROBE_ONLY local=$LOCAL_SHORTCUT_ONLY full=$FULL_MODE)" >&2
   exit 1
 fi
 if [[ -z "${FW_DRM_RESTORE_VT:-}" ]]; then

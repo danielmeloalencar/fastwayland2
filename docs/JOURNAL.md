@@ -3,6 +3,9 @@
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
 ### 2026-11-29 · @opencode · M0-08
+- Gate explícito do ensaio completo implementado, pendente de revisão do usuário antes de qualquer execução: launcher exige `--full` **e** `FW_DRM_TTY_FULL=1`; runner rejeita modos conflitantes e continua com default de sonda. `FW_DRM_LIBSEAT_LOG_LEVEL` pode ser repassado se a linha C da libseat for desejada. Strace ampliado já é padrão. Simulações mock cobrem a dupla confirmação. Nenhum hardware foi tocado.
+
+### 2026-11-29 · @opencode · M0-08
 - Decisão registrada: aceita a prova do backend logind por `LIBSEAT_BACKEND` forçado + abertura de seat bem-sucedida (sem fallback na libseat), sem sonda dedicada para `connect()`. Corrigido um bug real encontrado na revisão: o runner exportava `LIBSEAT_BACKEND=auto` quando nada era forçado; `auto` não é nome de backend e faria `Seat::open` falhar no caminho default. Agora a variável só é repassada quando definida, e valores inválidos são rejeitados no launcher.
 - Strace ampliado (`ioctl,connect,openat`) virou padrão, com `FW_DRM_STRACE=0` como opt-out; `strace` entrou na checagem de dependências. Nenhuma execução em hardware foi feita, e o ensaio completo de três sessões continua sem autorização.
 

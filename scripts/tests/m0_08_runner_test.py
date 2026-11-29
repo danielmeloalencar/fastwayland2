@@ -286,6 +286,35 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("TTY física livre", result.stdout)
 
+    def test_full_launcher_requires_env_opt_in(self):
+        result = subprocess.run(
+            ["bash", str(LAUNCHER), "--full", "simulacao@host", "2"],
+            cwd=ROOT,
+            env=os.environ.copy(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("dupla confirmação", result.stdout)
+
+    def test_full_runner_runs_only_with_explicit_opt_in(self):
+        result = self.run_runner(
+            self.environment(
+                FW_DRM_TTY_FULL="1",
+                FW_DRM_TTY_SIMULATION="1",
+                FW_DRM_RESTORE_PROBE_ONLY="0",
+                FW_DRM_LOCAL_SHORTCUT_ONLY="0",
+            )
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        summary = (self.evidence / "m0-08-drm-tty" / "result.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("drm_tty=ok", summary)
+
     def test_full_mode_still_requires_explicit_opt_in(self):
         result = self.run_runner(
             self.environment(
@@ -295,7 +324,7 @@ class RunnerTest(unittest.TestCase):
             )
         )
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("ensaio DRM/TTY completo continua bloqueado", result.stdout)
+        self.assertIn("Modo não selecionado", result.stdout)
 
 
 if __name__ == "__main__":

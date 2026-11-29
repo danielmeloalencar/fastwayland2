@@ -67,10 +67,17 @@ O segundo argumento posicional depois de `--restore-probe` é o VT do desktop de
 
 Ao terminar, envie `target/m0-08-tty/latest.tar.gz`; o log principal fica em `target/m0-08-tty/latest/console.log` e o diagnóstico paralelo em `m0-08-drm-tty/restore-probe.diagnostics.log` ou `m0-08-drm-tty/local-shortcut.diagnostics.log`. `restore_probe=ok`/`local_shortcut_probe=ok` valida somente essa sonda e **não desbloqueia M0-08 nem o ensaio completo**. Em falha, não repita nem tente o modo completo: envie o pacote da mesma forma para diagnóstico.
 
-Para automação futura, após o desbloqueio, a interface inferior permanece documentada:
+O modo completo de três sessões exige **dupla confirmação** — `--full` **e** `FW_DRM_TTY_FULL=1` — e não dispara por acidente; o default continua sendo a sonda. Flags de modo conflitantes são rejeitadas. Exemplo:
 
 ```sh
-FW_DRM_TTY_TEST=1 \
+FW_DRM_LIBSEAT_BACKEND=logind FW_DRM_TTY_FULL=1 \
+  scripts/test-m0-08-tty.sh --full usuario@host 2
+```
+
+A interface inferior do runner permanece documentada:
+
+```sh
+FW_DRM_TTY_TEST=1 FW_DRM_TTY_FULL=1 \
 FW_DRM_SSH_TARGET=usuario@host \
 FW_DRM_RESTORE_VT=2 \
 scripts/hw-test.sh
