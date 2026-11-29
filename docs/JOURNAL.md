@@ -2,6 +2,9 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @usuario · M0-08
+- Revisão aprovada e **GO autorizado** para uma única execução completa com `Super+Shift+E`: monitor root validado antes, `LIBSEAT_BACKEND=logind`, presença física e stop-conditions mantidas. Critério decisivo inclui `drm_tty=ok`, `session_stability=ok`, sem greeter novo e sem SAK no journal no instante do atalho. Usuário confirmou que a hipótese SysRq estava errada e aceitou o mecanismo `k_spec`/`K_SAK` em `VC_OFF`.
+
 ### 2026-11-29 · @opencode · M0-08
 - Nova execução real `target/m0-08-tty/20261129T052319Z-17654/` com `target/m0-08-monitor/20261129T052305Z-17262/`: `kbd_mode_before=3` → `kbd_mode=off` → restauração `kbd_mode=3`, mas o journal tornou a registrar `Secure Attention Key sequence pressed on seat seat0` às `05:23:38.558685Z`, 136 µs antes do atalho do compositor às `05:23:38.558821Z`. A 1ª sessão saiu limpa (`exit_status=0`, KMS restaurado); a 2ª recebeu `Disable callback` e falhou por sessão libseat inativa. Não houve `result.txt` e o desktop travou. Portanto K_OFF **não** bloqueia este SAK.
 - O código do console em `drivers/tty/vt/keyboard.c` explica o porquê: `k_spec()` ignora `VC_OFF` quando o símbolo é `K_SAK` ("SAK is allowed even in raw mode"). O atalho não é Alt+SysRq+K — `journalctl -k` não mostrou prefixo `sysrq:` neste boot, embora `kernel.sysrq=438` inclua o bit de SAK. A leitura de `dumpkeys` exige TTY/root e não foi feita daqui. Não há evidência para mexer em sysrq ou no keymap.
