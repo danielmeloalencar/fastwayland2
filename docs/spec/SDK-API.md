@@ -46,7 +46,7 @@ interface WindowState {
   setAlwaysOnTop(v: boolean): void;
   startMove(): void; startResize(edge: Edge): void; showMenu(at?: Point): void;
 }
-interface Workspace { id: string; index: number; name?: string; outputId: string; focus(): void; rename(n: string): void; remove(): void }
+interface Workspace { id: string; index: number; name?: string; outputId: string; active?: boolean; focus(): void; rename(n: string): void; remove(): void }
 interface Output {
   id: string; name: string; make?: string; model?: string; x: number; y: number;
   width: number; height: number; scale: number; refreshRate: number; transform: number;
@@ -264,4 +264,4 @@ Aplicar: `win.setGeometry(resolveZone(z, area), { tiled: z.tiled })`.
 Ao iniciar mover uma janela maximizada/snapped, o compositor a restaura mantendo a proporção do ponteiro (substituível chamando `setGeometry(..., { anchor })` em `onStart`). Em `onEnd`, o desktop decide snap. Tudo é entregue igualmente para janelas SSD e CSD.
 
 ## 8. Garantias para quem escreve desktops
-Páginas travadas/quebradas nunca bloqueiam o compositor; comandos negados retornam erro tipado; todos os tipos acima são gerados a partir do Rust (`packages/core/src/generated`); `fw-mock` implementa esta API completa para testes sem Wayland. O protocolo de fio (`fw-ipc` v1) usa mensagens discriminadas por `type` — `snapshot`, `patch`, `command`, `event`, `holes`, `ack` — e suas declarações TypeScript ficam em `packages/core/src/generated/ipc.d.ts`, geradas por `cargo run -p fw-ipc --bin generate_types` e verificadas por `scripts/check.sh`.
+Páginas travadas/quebradas nunca bloqueiam o compositor; comandos negados retornam erro tipado; todos os tipos acima são gerados a partir do Rust (`packages/core/src/generated`); `fw-mock` implementa esta API completa para testes sem Wayland e expõe `mockState()`, `setMockState()`, `mockWindow()`, `onCommand()` e `resetMockState()` para montar cenários; `fast-wayland` também exporta esses helpers (implementação real em `packages/react/src/index.ts`, tipos em `types.ts`). O protocolo de fio (`fw-ipc` v1) usa mensagens discriminadas por `type` — `snapshot`, `patch`, `command`, `event`, `holes`, `ack` — e suas declarações TypeScript ficam em `packages/core/src/generated/ipc.d.ts`, geradas por `cargo run -p fw-ipc --bin generate_types` e verificadas por `scripts/check.sh`.

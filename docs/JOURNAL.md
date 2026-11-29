@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-04
+- Stubs `.d.ts` da M0-01 removidos: tipos públicos agora em `packages/react/src/types.ts` e runtime em `index.ts`; `fast-wayland` aponta `types` para os `.ts` reais. Store imutável com `useSyncExternalStore`, componentes base, hooks, `layouts.ts`/`snap.ts` e `fw-mock` reexportando também os helpers `mockState/mockWindow/onCommand/resetMockState`.
+- `pnpm -r typecheck` verde incluindo north-star; `pnpm -r test` verde: 3 testes em `docs/spec/north-star/src/mock.test.tsx` (AppWindow SSD + Taskbar renderizados com `renderToStaticMarkup`, CSD só `Window.Surface`, comandos chegando ao mock) e 4 no fw-mock. `react-dom@18.3.1`/`@types/react-dom@18.3.7` adicionados só para dev/test.
+- Decisão: política permanece no JS/DOM e o recorte de oclusão usa as funções puras do core; hooks de serviços sem implementação retornam padrões até M4. Referência GPL consultada só como contraste, sem código copiado. `scripts/check.sh` verde; STATUS regenerado; próxima M1-05 (buracos e recorte de oclusão em produção).
+
 ### 2026-11-29 · @opencode · done M1-03
 - `fw-shell-host` produtivo: compositor abre um segundo socket Wayland reservado e identifica o plano do shell por `ClientState.privileged`, não por `app_id`; supervisor com timer de 100 ms e backoff curto reinicia o host automaticamente. Host carrega bundle local via `fw://` (esquema secure/local, rejeita `..`, CSP `default-src 'none'`), expõe ponte JS `fw` que envia `ShellMessage::Command` pelo `fw-ipc` v1.
 - Evidência real `target/m1-03/shell-host4/`: `privileged_socket=ok`, `fw_bundle=ok`, `restart_ms=544`, `client_survived=ok`. Após `kill -9` do host, novo PID apareceu e o cliente `dev.fast_wayland.TestSolid` continuou vivo. Referência GPL consultada para padrão de identificação/backoff, sem código copiado.
