@@ -5,6 +5,7 @@ use smithay::{
     input::{Seat, SeatState},
     reexports::{
         calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
+        wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeDefaultMode,
         wayland_server::{
             backend::{ClientData, ClientId, DisconnectReason},
             protocol::wl_surface::WlSurface,
@@ -16,7 +17,10 @@ use smithay::{
         compositor::{CompositorClientState, CompositorState},
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
-        shell::xdg::XdgShellState,
+        shell::{
+            kde::decoration::KdeDecorationState, xdg::decoration::XdgDecorationState,
+            xdg::XdgShellState,
+        },
         shm::ShmState,
         socket::ListeningSocketSource,
     },
@@ -30,10 +34,18 @@ pub struct Compositor {
     pub display_handle: DisplayHandle,
     pub space: Space<Window>,
     pub shell_surface: Option<WlSurface>,
+    /// Último toplevel mapeado, usado apenas pela instrumentação do spike M0-09.
+    pub spike_last_mapped: Option<WlSurface>,
     pub geometry: GeometryTransactions,
     pub loop_signal: LoopSignal,
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
+    /// Global do spike M0-09: criado sempre, invisível sem `FW_CSD_SPIKE=1`.
+    /// O field precisa viver para manter o global; o acesso é feito pelo
+    /// delegate do Smithay, não por leitura direta.
+    #[allow(dead_code)]
+    pub xdg_decoration_state: XdgDecorationState,
+    pub kde_decoration_state: KdeDecorationState,
     pub shm_state: ShmState,
     pub _output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Compositor>,
@@ -50,6 +62,15 @@ impl Compositor {
         let display_handle = display.handle();
         let compositor_state = CompositorState::new::<Self>(&display_handle);
         let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
+        let spike_visibility =
+            |_: &smithay::reexports::wayland_server::Client| crate::spike::enabled();
+        let xdg_decoration_state =
+            XdgDecorationState::new_with_filter::<Self, _>(&display_handle, spike_visibility);
+        let kde_decoration_state = KdeDecorationState::new_with_filter::<Self, _>(
+            &display_handle,
+            KdeDefaultMode::Server,
+            spike_visibility,
+        );
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
         let mut seat_state = SeatState::new();
@@ -66,10 +87,13 @@ impl Compositor {
             display_handle,
             space: Space::default(),
             shell_surface: None,
+            spike_last_mapped: None,
             geometry: GeometryTransactions::from_env(),
             loop_signal,
             compositor_state,
             xdg_shell_state,
+            xdg_decoration_state,
+            kde_decoration_state,
             shm_state,
             _output_manager_state: output_manager_state,
             seat_state,

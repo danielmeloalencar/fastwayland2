@@ -20,7 +20,7 @@ use smithay::reexports::{
     },
 };
 
-use crate::CalloopData;
+use crate::{spike, CalloopData};
 
 struct UmaskGuard(Mode);
 
@@ -106,15 +106,34 @@ pub fn init_control(
                 match socket.socket.recv(&mut buffer) {
                     Ok(length) => {
                         let command = String::from_utf8_lossy(&buffer[..length]);
-                        match command.trim() {
-                            "stop" => {
+                        let parsed = spike::parse_control(command.trim());
+                        match parsed {
+                            spike::ControlCommand::Stop => {
                                 tracing::info!(
                                     "encerramento remoto solicitado pelo socket de controle"
                                 );
                                 data.state.loop_signal.stop();
                                 break;
                             }
-                            _ => tracing::warn!("comando de controle desconhecido ignorado"),
+                            spike::ControlCommand::Pointer { x, y } if spike::enabled() => {
+                                data.state.spike_pointer(x, y);
+                            }
+                            spike::ControlCommand::Button { code, state } if spike::enabled() => {
+                                data.state.spike_button(code, state);
+                            }
+                            spike::ControlCommand::State(state) if spike::enabled() => {
+                                data.state.spike_apply_state(state);
+                            }
+                            spike::ControlCommand::Pointer { .. }
+                            | spike::ControlCommand::Button { .. }
+                            | spike::ControlCommand::State(_) => {
+                                tracing::warn!(
+                                    "comando de spike recusado: FW_CSD_SPIKE não está ligado"
+                                );
+                            }
+                            spike::ControlCommand::Unknown(_) => {
+                                tracing::warn!("comando de controle desconhecido ignorado");
+                            }
                         }
                     }
                     Err(error) if error.kind() == ErrorKind::WouldBlock => break,

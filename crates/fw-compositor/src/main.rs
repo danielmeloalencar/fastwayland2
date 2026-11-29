@@ -3,6 +3,7 @@ mod drm;
 mod geometry;
 mod handlers;
 mod input;
+mod spike;
 mod state;
 mod winit;
 

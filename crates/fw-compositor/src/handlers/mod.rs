@@ -2,7 +2,8 @@ mod compositor;
 mod xdg_shell;
 
 use smithay::{
-    delegate_data_device, delegate_output, delegate_seat,
+    delegate_data_device, delegate_kde_decoration, delegate_output, delegate_seat,
+    delegate_xdg_decoration,
     input::{Seat, SeatHandler, SeatState},
     reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
     wayland::{
@@ -43,6 +44,11 @@ impl SeatHandler for Compositor {
 }
 
 delegate_seat!(Compositor);
+
+// Globals de decoração são invisíveis fora do spike (filtro em state.rs), mas
+// os delegates precisam existir para que Smithay implemente os protocols.
+delegate_xdg_decoration!(Compositor);
+delegate_kde_decoration!(Compositor);
 
 impl SelectionHandler for Compositor {
     type SelectionUserData = ();

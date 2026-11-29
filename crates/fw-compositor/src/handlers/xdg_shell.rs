@@ -3,21 +3,34 @@ use smithay::{
     desktop::{
         find_popup_root_surface, get_popup_toplevel_coords, PopupKind, PopupManager, Space, Window,
     },
+    input::Seat,
     reexports::{
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
-        wayland_server::{protocol::wl_surface::WlSurface, Resource},
+        wayland_protocols::xdg::{
+            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+            shell::server::xdg_toplevel::{self, ResizeEdge},
+        },
+        wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration::{
+            Mode as KdeMode, OrgKdeKwinServerDecoration,
+        },
+        wayland_server::{
+            protocol::{wl_seat, wl_surface::WlSurface},
+            Resource, WEnum,
+        },
     },
     utils::SERIAL_COUNTER,
     wayland::{
         compositor::with_states,
-        shell::xdg::{
-            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
-            XdgToplevelSurfaceData,
+        shell::{
+            kde::decoration::KdeDecorationHandler,
+            xdg::{
+                decoration::XdgDecorationHandler, PopupSurface, PositionerState, ToplevelSurface,
+                XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+            },
         },
     },
 };
 
-use crate::Compositor;
+use crate::{spike::SpikeState, Compositor};
 
 fn mapped_window(space: &Space<Window>, surface: &WlSurface) -> Option<Window> {
     space
@@ -28,6 +41,48 @@ fn mapped_window(space: &Space<Window>, surface: &WlSurface) -> Option<Window> {
                 .is_some_and(|toplevel| toplevel.wl_surface() == surface)
         })
         .cloned()
+}
+
+fn app_id_of_surface(surface: &WlSurface) -> Option<String> {
+    with_states(surface, |states| {
+        states
+            .data_map
+            .get::<XdgToplevelSurfaceData>()
+            .and_then(|data| data.lock().ok())
+            .and_then(|data| data.app_id.clone())
+    })
+}
+
+fn app_id_of(surface: &ToplevelSurface) -> Option<String> {
+    with_states(surface.wl_surface(), |states| {
+        states
+            .data_map
+            .get::<XdgToplevelSurfaceData>()
+            .and_then(|data| data.lock().ok())
+            .and_then(|data| data.app_id.clone())
+    })
+}
+
+/// O spike registra se o serial do pedido corresponde a um grab real e se o
+/// foco do botão era o mesmo cliente: sem isso não há como distinguir um
+/// cliente que segue o protocolo de um pedido espúrio.
+fn grab_diagnostics(
+    surface: &ToplevelSurface,
+    seat: &wl_seat::WlSeat,
+    serial: smithay::utils::Serial,
+) -> (bool, bool) {
+    let Some(seat) = Seat::<Compositor>::from_resource(seat) else {
+        return (false, false);
+    };
+    let Some(pointer) = seat.get_pointer() else {
+        return (false, false);
+    };
+    let has_grab = pointer.has_grab(serial);
+    let focus_matches = pointer
+        .grab_start_data()
+        .and_then(|start| start.focus)
+        .is_some_and(|(focus, _)| focus.id().same_client_as(&surface.wl_surface().id()));
+    (has_grab, focus_matches)
 }
 
 impl XdgShellHandler for Compositor {
@@ -49,10 +104,15 @@ impl XdgShellHandler for Compositor {
         self.space.elements().for_each(|window| {
             window.set_activated(false);
         });
-        let window = Window::new_wayland_window(surface);
+        self.spike_last_mapped = Some(wl_surface.clone());
+        let window = Window::new_wayland_window(surface.clone());
         window.set_activated(true);
         let offset = (self.space.elements().count() as i32 * 32, 32);
         self.space.map_element(window, offset, false);
+        // Clients Qt esperam o configure inicial antes de comitar; sem ele a
+        // janela nunca desenha (observado com kate no spike M0-09).
+        surface.send_configure();
+        tracing::info!(surface = ?wl_surface.id(), "configure inicial enviado ao toplevel");
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, Some(wl_surface), SERIAL_COUNTER.next_serial());
         }
@@ -133,6 +193,81 @@ impl XdgShellHandler for Compositor {
         surface.send_repositioned(token);
     }
 
+    // Pedidos abaixo são instrumentação do spike M0-09. O fast-wayland não
+    // implementa as políticas de grab/decoração até M1-06/M1-07; aqui apenas
+    // observamos o que cada toolkit realmente envia.
+
+    fn move_request(
+        &mut self,
+        surface: ToplevelSurface,
+        seat: wl_seat::WlSeat,
+        serial: smithay::utils::Serial,
+    ) {
+        let (grab, focus_matches) = grab_diagnostics(&surface, &seat, serial);
+        tracing::info!(
+            app_id = ?app_id_of(&surface),
+            serial = ?serial,
+            grab,
+            focus_matches,
+            "spike: xdg_toplevel.move"
+        );
+    }
+
+    fn resize_request(
+        &mut self,
+        surface: ToplevelSurface,
+        seat: wl_seat::WlSeat,
+        serial: smithay::utils::Serial,
+        edges: ResizeEdge,
+    ) {
+        let (grab, focus_matches) = grab_diagnostics(&surface, &seat, serial);
+        tracing::info!(
+            app_id = ?app_id_of(&surface),
+            serial = ?serial,
+            ?edges,
+            grab,
+            focus_matches,
+            "spike: xdg_toplevel.resize"
+        );
+    }
+
+    fn show_window_menu(
+        &mut self,
+        surface: ToplevelSurface,
+        seat: wl_seat::WlSeat,
+        serial: smithay::utils::Serial,
+        location: smithay::utils::Point<i32, smithay::utils::Logical>,
+    ) {
+        let (grab, focus_matches) = grab_diagnostics(&surface, &seat, serial);
+        tracing::info!(
+            app_id = ?app_id_of(&surface),
+            ?location,
+            grab,
+            focus_matches,
+            "spike: xdg_toplevel.show_window_menu"
+        );
+    }
+
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        tracing::info!(app_id = ?app_id_of(&surface), "spike: xdg_toplevel.set_minimized");
+        surface.send_configure();
+    }
+
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        tracing::info!(app_id = ?app_id_of(&surface), "spike: xdg_toplevel.set_maximized");
+        self.spike_set_state(surface.wl_surface(), SpikeState::Maximized);
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        tracing::info!(app_id = ?app_id_of(&surface), "spike: xdg_toplevel.unset_maximized");
+        self.spike_set_state(surface.wl_surface(), SpikeState::None);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        tracing::info!(app_id = ?app_id_of(&surface), "spike: xdg_toplevel.unset_fullscreen");
+        self.spike_set_state(surface.wl_surface(), SpikeState::None);
+    }
+
     fn grab(
         &mut self,
         _surface: PopupSurface,
@@ -144,6 +279,82 @@ impl XdgShellHandler for Compositor {
 }
 
 delegate_xdg_shell!(Compositor);
+
+impl XdgDecorationHandler for Compositor {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        tracing::info!(
+            app_id = ?app_id_of(&toplevel),
+            surface = ?toplevel.wl_surface().id(),
+            "spike: zxdg_toplevel_decoration criado"
+        );
+        answer_decoration(&toplevel, DecorationMode::ServerSide);
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
+        tracing::info!(
+            app_id = ?app_id_of(&toplevel),
+            ?mode,
+            "spike: cliente pediu modo de decoração"
+        );
+        answer_decoration(&toplevel, DecorationMode::ServerSide);
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        tracing::info!(app_id = ?app_id_of(&toplevel), "spike: cliente unset_mode");
+        answer_decoration(&toplevel, DecorationMode::ServerSide);
+    }
+}
+
+fn answer_decoration(toplevel: &ToplevelSurface, mode: DecorationMode) {
+    toplevel.with_pending_state(|state| {
+        state.decoration_mode = Some(mode);
+    });
+    toplevel.send_configure();
+    tracing::info!(
+        app_id = ?app_id_of(toplevel),
+        surface = ?toplevel.wl_surface().id(),
+        ?mode,
+        "spike: configure de decoração enviado"
+    );
+}
+
+impl KdeDecorationHandler for Compositor {
+    fn kde_decoration_state(
+        &self,
+    ) -> &smithay::wayland::shell::kde::decoration::KdeDecorationState {
+        &self.kde_decoration_state
+    }
+
+    fn new_decoration(&mut self, surface: &WlSurface, decoration: &OrgKdeKwinServerDecoration) {
+        tracing::info!(
+            app_id = ?app_id_of_surface(surface),
+            surface = ?surface.id(),
+            "spike: org_kde_kwin_server_decoration criado"
+        );
+        answer_kde_decoration(decoration);
+    }
+
+    fn request_mode(
+        &mut self,
+        surface: &WlSurface,
+        _decoration: &OrgKdeKwinServerDecoration,
+        mode: WEnum<KdeMode>,
+    ) {
+        // Responder de novo a cada request_mode do GTK3 gera um loop de
+        // feedback (observado: milhares de eventos em segundos). O spike
+        // registra o pedido e responde apenas em new_decoration.
+        tracing::info!(
+            app_id = ?app_id_of_surface(surface),
+            surface = ?surface.id(),
+            ?mode,
+            "spike: KDE pediu modo de decoração (sem reconfigurar)"
+        );
+    }
+}
+
+fn answer_kde_decoration(decoration: &OrgKdeKwinServerDecoration) {
+    decoration.mode(KdeMode::Server);
+}
 
 pub fn handle_commit(popups: &mut PopupManager, space: &Space<Window>, surface: &WlSurface) {
     if let Some(window) = space
