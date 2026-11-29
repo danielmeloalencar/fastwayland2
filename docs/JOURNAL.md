@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-11-29 · @opencode · done M1-08
+- Seat recebeu `keymap: us|abnt2` na configuração (US → `us`; ABNT2 → `br`/`abnt2`), com `keyboard_repeat` validado repassado ao `add_keyboard`. O compositor anuncia `wp_cursor_shape_manager_v1` e registra o ícone pedido pelo cliente via `SeatHandler::cursor_image`.
+- Instrução de ensaio: `fw-testclient --input` imprime o keymap e pede cursor shape; o socket de controle aceita `key <code> <press|release>` com `FW_CSD_SPIKE=1`. Evidência `target/m1-08/seat8/result.txt`: `keymap_us=ok`, `keymap_abnt2=ok`, `cursor_shape=ok`, `key_delivery=ok`. Cursor do shell agora é CSS no north-star (`button:hover`, `[role=button]` ⇒ `pointer`).
+- Fora do escopo: troca de layout em runtime, tablet e cursor desenhado pelo compositor. `scripts/check.sh` verde; STATUS regenerado; próxima M1-09 (que exige TTY/saídas de emergência e validação humana).
+
 ### 2026-11-29 · @opencode · done M1-07
 - CSD de produção completou o mecanismo: `window geometry`/`bufferInsets` lidos do cache do Smithay e publicados no snapshot; hit-test corrigido para a origem do buffer (o `map_element` do Smithay posiciona a window geometry, não o buffer). `constraints` min/max também passaram a vir do cache.
 - `move`/`resize` de clientes agora validam serial e foco e instalam um `PointerGrab`; eventos `grab` com fases start/move/end, `window-menu` em coords do output e `window-request` para min/max/fullscreen chegam ao host pelo IPC v1. O SDK expõe `receiveEvent()` e alimenta `useWindowGrab`, `useWindowMenuRequests` e `onWindowRequest`; `fw-mock` registra os eventos. Novos testes unitários e `GrabPhase` nos tipos gerados.
