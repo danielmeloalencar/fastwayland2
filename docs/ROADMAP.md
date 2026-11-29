@@ -21,7 +21,7 @@ Princípio: **fatias verticais**. SDK e desktop de exemplo crescem junto com o c
 - [x] M0-11 · **Gate G0** — congelar arquitetura: ADR-001..005 finais, ARCHITECTURE atualizado, riscos reavaliados [C][S] · deps: M0-10, M0-08, M0-09, M0-02 · aceite: revisão registrada no JOURNAL
 
 ## M1 — Esqueleto vertical (compositor + shell + SDK mínimo + desktop mínimo)
-- [~ @opencode 2026-11-29] M1-01 · `fw-compositor` base: loop calloop, estado, tracing, backends winit e DRM selecionáveis, config [C] · deps: M0-11 · aceite: `fw-compositor --help`; sobe nos dois backends
+- [x] M1-01 · `fw-compositor` base: loop calloop, estado, tracing, backends winit e DRM selecionáveis, config [C] · deps: M0-11 · aceite: `fw-compositor --help`; sobe nos dois backends
 - [ ] M1-02 · `fw-ipc` v1 (snapshot/patch/command/event/holes/ack) + geração de tipos TS integrada ao check [C][S] · deps: M0-11 · aceite: roundtrip testado; diff de tipos gerados falha o check
 - [ ] M1-03 · `fw-shell-host` produtivo: 1 por output, cliente privilegiado, `fw://` + CSP, ponte JS, reinício automático [C] · deps: M1-01, M1-02 · aceite: matar o host recupera a UI < 2 s com janelas abertas
 - [ ] M1-04 · SDK mínimo (core+react): `Shell`, `Outputs`, `Desktop`, `Layer`, `WindowLayer`, `Window.Frame/Surface`, `TitleBar`, `WindowIcon/Title/Button`, `ResizeHandles`, `useWindows/useWindow/useOutput/useWorkArea`, `fw-mock` [S] · deps: M1-02 · aceite: trechos do north-star (AppWindow, Taskbar básica) rodam no mock em vitest; stubs `.d.ts` temporários da M0-01 removidos
