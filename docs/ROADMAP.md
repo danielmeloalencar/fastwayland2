@@ -34,7 +34,7 @@ Princípio: **fatias verticais**. SDK e desktop de exemplo crescem junto com o c
 - [ ] M1-11 · **Gate G1** — esqueleto vertical no hardware real com matriz COMPAT nível 1 (abrir/fechar/mover/redimensionar) [C][S][E] · deps: M1-07, M1-08, M1-09, M1-10, M1-13, M1-14 · aceite: COMPAT atualizado; demonstração registrada
 - [x] M1-12 · Correções de UI do shell: lock, região de input e posicionamento das layers [C][S][E] · deps: M1-13 · aceite: sessão aninhada mostra o desktop com 3 apps visíveis, taskbar na base e input funcional no shell
 - [x] M1-13 · Composição por regiões do shell: fundo, clientes+molduras e overlays; oclusão no compositor (ADR-007) [C][S][E] · deps: M1-10 · aceite: arrastar janelas sobrepostas sem recorte defasado nem repaint global; 3 apps e SSD Qt visíveis; taskbar/input corretos em captura sequencial
-- [~ @opencode 2026-11-30] M1-14 · Registro de dívidas do SDK e hardening inerte pré-G1 [S] · deps: M1-13 · aceite: launch corrigido + stubs avisando + testes + check verde + diff não toca maquinaria visual
+- [x] M1-14 · Registro de dívidas do SDK e hardening inerte pré-G1 [S] · deps: M1-13 · aceite: launch corrigido + stubs avisando + testes + check verde + diff não toca maquinaria visual
 
 ## M2 — Gestão de janelas e decoração (SSD+CSD) — o coração do SDK
 - [ ] M2-01 · Grabs de mover/redimensionar (SSD e CSD) + `useWindowGrab` [C][S] · deps: M1-11 · aceite: eventos start/move/end/cancel; arrasto fluido nos 4 lados e 4 cantos
