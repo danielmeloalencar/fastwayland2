@@ -3,12 +3,11 @@
 Atualizado: 2026-11-30  ·  Feito: 24/89
 
 ## Próximas tarefas disponíveis (deps satisfeitas)
-- **M1-11** · **Gate G1** — esqueleto vertical no hardware real com matriz COMPAT nível 1 (abrir/fechar/mover/redimensionar) [C][S][E]
 - **M2-11** · `Window.Preview` e `WindowLayer scale` (mirror holes) [C][S]
 - **M7-06** · CI: build, testes, lint, tipos gerados, conformance, empacotamento [C][S]
 
 ## Em andamento
-- nada
+- M1-11 · **Gate G1** — esqueleto vertical no hardware real com matriz COMPAT nível 1 (abrir/fechar/mover/redimensionar) [C][S][E] `~ @opencode 2026-12-01`
 
 ## Bloqueadas
 - nada
