@@ -79,6 +79,14 @@ export function cx(...values: Array<string | false | null | undefined>): string 
   return values.filter(Boolean).join(" ");
 }
 
+const notImplementedWarnings = new Set<string>();
+
+function warnNotImplemented(api: string, detail = "a chamada não tem efeito"): void {
+  if (notImplementedWarnings.has(api)) return;
+  notImplementedWarnings.add(api);
+  console.warn(`[fast-wayland] @notImplemented ${api}: ${detail}`);
+}
+
 export type GrabPhase = "start" | "snapshot" | "move" | "end";
 
 interface EventMeta {
@@ -1112,6 +1120,11 @@ export function useWindowDrop(handler: (window: WindowState) => void): Pick<HTML
   return { onDragOver: (event) => event.preventDefault(), onDrop: () => { if (active) handler(active); } };
 }
 
+/**
+ * @notImplemented launch/exec/foco sequencial e mutações de workspaces são no-ops
+ * avisados. O launch real será ligado ao serviço de apps na M4-02; nunca deve
+ * ser substituído por um comando de janela.
+ */
 export function useShell(): {
   launch(appIdOrCommand: string): void;
   exec(argv: string[]): void;
@@ -1123,17 +1136,26 @@ export function useShell(): {
   const activeWindow = useActiveWindow();
   const workspaces = useWorkspaces();
   return {
-    launch: (app) => dispatch({ type: "close", window: app }),
-    exec: () => {},
+    launch: () => warnNotImplemented("useShell().launch", "launch real será implementado na M4-02; a chamada não tem efeito"),
+    exec: () => warnNotImplemented("useShell().exec"),
     activeWindow,
-    focusNext: () => {},
-    focusPrev: () => {},
+    focusNext: () => warnNotImplemented("useShell().focusNext"),
+    focusPrev: () => warnNotImplemented("useShell().focusPrev"),
     workspaces: {
       all: workspaces,
-      add: () => workspaces[0],
+      add: () => {
+        warnNotImplemented("useShell().workspaces.add", "retorna o workspace atual sem criar outro");
+        return workspaces[0];
+      },
       nth: (n) => workspaces[n] ?? workspaces[0],
-      next: () => workspaces[0],
-      prev: () => workspaces[0],
+      next: () => {
+        warnNotImplemented("useShell().workspaces.next", "retorna o workspace atual sem trocar");
+        return workspaces[0];
+      },
+      prev: () => {
+        warnNotImplemented("useShell().workspaces.prev", "retorna o workspace atual sem trocar");
+        return workspaces[0];
+      },
     },
   };
 }
@@ -1172,7 +1194,12 @@ export function useSharedState<T>(key: string, initial: T): [T, React.Dispatch<R
 
 export function useKeybind(combo: `${string}1..9`, handler: (n: number) => void, options?: KeybindOptions): void;
 export function useKeybind(combo: string, handler: () => void, options?: KeybindOptions): void;
+/**
+ * @notImplemented O registro global no compositor será feito na M2-07. Até lá,
+ * este hook é somente um fallback DOM e não intercepta teclas de clientes.
+ */
 export function useKeybind(combo: string, handler: ((n: number) => void) | (() => void), _options?: KeybindOptions): void {
+  warnNotImplemented("useKeybind", "somente listener DOM; registro global no compositor será implementado na M2-07");
   const callback = handler as (n?: number) => void;
   const ref = useRef(callback);
   ref.current = callback;
@@ -1234,16 +1261,24 @@ export function useSystemAppearance(): {
   return { colorScheme, setColorScheme, accent, setAccent, cursorTheme: "Adwaita", cursorSize: 24, fontName: "system-ui" };
 }
 
+/** @notImplemented Índice e busca de apps serão implementados na M4-02. */
 export function useApps(_options?: { query?: string; limit?: number; category?: string }): App[] {
+  warnNotImplemented("useApps", "retorna uma lista vazia até a M4-02");
   return [];
 }
+/** @notImplemented Consulta de app será implementada na M4-02. */
 export function useApp(_id: string): App | null {
+  warnNotImplemented("useApp", "retorna null até a M4-02");
   return null;
 }
+/** @notImplemented Apps recentes serão implementados na M4-02. */
 export function useRecentApps(_n: number): App[] {
+  warnNotImplemented("useRecentApps", "retorna uma lista vazia até a M4-02");
   return [];
 }
+/** @notImplemented StatusNotifierItem/dbusmenu serão implementados na M4-03. */
 export function useTray(): TrayItem[] {
+  warnNotImplemented("useTray", "retorna uma lista vazia até a M4-03");
   return [];
 }
 export function useNotifications(): {
@@ -1253,6 +1288,10 @@ export function useNotifications(): {
   const [doNotDisturb, setDoNotDisturb] = useState(false);
   return { all: [], popups: [], unread: 0, dismiss() {}, clear() {}, doNotDisturb, setDoNotDisturb };
 }
+/**
+ * @notImplemented unlock é apenas um override local e sempre retorna true até
+ * ext-session-lock + PAM na M3-05; ele não comprova autenticação.
+ */
 export function useSession(): {
   locked: boolean; lock(): void; unlock(password: string): Promise<boolean>;
   user: { name: string; fullName: string; avatar?: string };
@@ -1264,7 +1303,11 @@ export function useSession(): {
   return {
     locked,
     lock: () => setOverride(true),
-    unlock: async () => { setOverride(false); return true; },
+    unlock: async () => {
+      warnNotImplemented("useSession().unlock", "override local sem autenticação; retorna true até a M3-05");
+      setOverride(false);
+      return true;
+    },
     user: { name: session.user || "user", fullName: session.user || "User" },
     logout() {}, suspend() {}, reboot() {}, powerOff() {},
   };
@@ -1309,8 +1352,14 @@ export function useClipboard(): { history: string[]; copy(text: string): void; c
   const [history, setHistory] = useState<string[]>([]);
   return { history, copy: (text) => setHistory((value) => [text, ...value]), clear: () => setHistory([]) };
 }
+/** @notImplemented Captura real será implementada com os protocolos da M5-02. */
 export function useScreenshot(): {
   capture(options: { target: "region" | "window" | "output"; copyToClipboard?: boolean }): Promise<string>;
 } {
-  return { capture: async () => "" };
+  return {
+    capture: async () => {
+      warnNotImplemented("useScreenshot().capture", "retorna uma string vazia até a M5-02");
+      return "";
+    },
+  };
 }

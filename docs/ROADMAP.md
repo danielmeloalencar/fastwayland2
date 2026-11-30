@@ -31,10 +31,10 @@ Princípio: **fatias verticais**. SDK e desktop de exemplo crescem junto com o c
 - [x] M1-08 · Seat: libinput, keymaps (ABNT2/US), repeat, cursor-shape, cursor do shell via CSS [C] · deps: M1-01 · aceite: digitar/mover em clientes e no shell
 - [x] M1-09 · Backend DRM/KMS produtivo: libseat, hotplug, multi-output, watchdog, atalho de emergência, sessão `.desktop` [C] · deps: M0-08, M1-01 · aceite: sessão iniciável do display manager e encerrável; hotplug sem crash
 - [x] M1-10 · `examples/win11` nasce: cópia do north-star + wallpaper, taskbar listando janelas, decoração com `Window.Frame` [E] · deps: M1-05, M1-06 · aceite: roda em `fw dev` com 3 apps (GNOME, Qt, GTK3)
-- [ ] M1-11 · **Gate G1** — esqueleto vertical no hardware real com matriz COMPAT nível 1 (abrir/fechar/mover/redimensionar) [C][S][E] · deps: M1-07, M1-08, M1-09, M1-10, M1-13 · aceite: COMPAT atualizado; demonstração registrada
+- [ ] M1-11 · **Gate G1** — esqueleto vertical no hardware real com matriz COMPAT nível 1 (abrir/fechar/mover/redimensionar) [C][S][E] · deps: M1-07, M1-08, M1-09, M1-10, M1-13, M1-14 · aceite: COMPAT atualizado; demonstração registrada
 - [x] M1-12 · Correções de UI do shell: lock, região de input e posicionamento das layers [C][S][E] · deps: M1-13 · aceite: sessão aninhada mostra o desktop com 3 apps visíveis, taskbar na base e input funcional no shell
 - [x] M1-13 · Composição por regiões do shell: fundo, clientes+molduras e overlays; oclusão no compositor (ADR-007) [C][S][E] · deps: M1-10 · aceite: arrastar janelas sobrepostas sem recorte defasado nem repaint global; 3 apps e SSD Qt visíveis; taskbar/input corretos em captura sequencial
-- [~ @opencode 2026-11-30] M1-14 · Registro de dívidas do SDK e hardening inerte pré-G1 [S] · deps: M1-13 · aceite: launch corrigido, stubs avisando, testes e check verde; diff não toca maquinaria visual
+- [~ @opencode 2026-11-30] M1-14 · Registro de dívidas do SDK e hardening inerte pré-G1 [S] · deps: M1-13 · aceite: launch corrigido + stubs avisando + testes + check verde + diff não toca maquinaria visual
 
 ## M2 — Gestão de janelas e decoração (SSD+CSD) — o coração do SDK
 - [ ] M2-01 · Grabs de mover/redimensionar (SSD e CSD) + `useWindowGrab` [C][S] · deps: M1-11 · aceite: eventos start/move/end/cancel; arrasto fluido nos 4 lados e 4 cantos
@@ -46,10 +46,12 @@ Princípio: **fatias verticais**. SDK e desktop de exemplo crescem junto com o c
 - [ ] M2-07 · Keybinds no compositor + `useKeybind` (combos, faixas, `Super` sozinho, bloqueio) [C][S] · deps: M1-11 · aceite: atalhos funcionam com app focado e com shell travado
 - [ ] M2-08 · Layouts (`floating`, `tiling`, `bsp`, `defineLayout`) e `fast-wayland/snap` (layouts, zonas, `zoneAt`) [S] · deps: M2-02 · aceite: testes de propriedade (sem sobreposição, respeita gaps/work area)
 - [ ] M2-09 · `usePersistedState` e `useSharedState` com broadcast multi-output [C][S] · deps: M1-11 · aceite: sobrevive a recarga do host e a crash
-- [ ] M2-10 · `<Backdrop>`: blur (dual-Kawase), raio, tint no compositor [C][S] · deps: M1-05 · aceite: blur sob painel translúcido a 60 fps
+- [ ] M2-10 · `<Backdrop>`: blur (dual-Kawase), raio, tint no compositor [C][S] · deps: M1-05, M2-15 · aceite: blur sob painel translúcido a 60 fps
 - [ ] M2-11 · `Window.Preview` e `WindowLayer scale` (mirror holes) [C][S] · deps: M1-05 · aceite: miniatura ao vivo em escala
 - [ ] M2-12 · win11: moldura (Mica, cantos, botões), Snap Layouts, Snap Assist, `Super+setas`, workspaces, visão de tarefas [E] · deps: M2-04, M2-06, M2-08, M2-10, M2-11 · aceite: funciona com apps GNOME (CSD), Qt (SSD) e X11
 - [ ] M2-13 · **Gate G2** — north-star compila contra o SDK e roda; matriz COMPAT nível 2 (mover/redimensionar/maximizar/menu/snap) verde para GNOME, GTK3, Qt, navegadores [C][S][E] · deps: M2-05, M2-07, M2-09, M2-12 · aceite: COMPAT atualizado; gravação registrada
+- [ ] M2-14 · Autoridade única do Rust para moveToWorkspace/moveToOutput/setAlwaysOnTop/restore; store por fatia separado do mock; ids estáveis e publicação incremental [S][C] · deps: M1-11 · aceite: testes + ensaio visual aninhado reconfirmando TODOS os pontos M1-13 (arrasto SSD/CSD sem fantasma, minimize/restore pela taskbar e ShowDesktopCorner, preview, cantos, maximize/restore) com aceite do usuário + medição de publish com N janelas
+- [ ] M2-15 · Envelope v2 para sombra/blur/transform e mecanismo correspondente no compositor [C][S] · deps: M1-11 · aceite: blur/sombra/animação sem crop errado + ensaio visual
 
 ## M3 — Protocolos onda 1 + XWayland + entrada avançada
 - [ ] M3-01 · data-device, primary-selection, data-control (ext/wlr), `useClipboard`, DnD, `xdg_toplevel_drag` [C][S] · deps: M2-13 · aceite: copiar/colar e DnD entre GTK, Qt e X11; histórico no mock
@@ -86,7 +88,7 @@ Princípio: **fatias verticais**. SDK e desktop de exemplo crescem junto com o c
 ## M6 — win11: paridade visual e funcional
 Regras: sem marcas/logos/assets da Microsoft. Fonte: Selawik (OFL) ou Inter; ícones: Fluent UI System Icons (MIT); confirmar em `docs/adr/ADR-licencas.md`.
 - [ ] W11-01 · Design tokens (claro/escuro, destaque), tipografia, raios, elevação, página de showcase [E] · deps: M2-12 · aceite: showcase navegável
-- [ ] W11-02 · Animações de janela (abrir/fechar/minimizar/maximizar/snap) e transições de painéis [E] · deps: W11-01 · aceite: 60 fps em hardware real
+- [ ] W11-02 · Animações de janela (abrir/fechar/minimizar/maximizar/snap) e transições de painéis [E] · deps: W11-01, M2-15 · aceite: 60 fps em hardware real
 - [ ] W11-03 · Snap Groups (agrupamento lembrado na barra, restaura junto) + multi-monitor [E] · deps: M2-12 · aceite: grupos persistem
 - [ ] W11-04 · Barra de tarefas completa: centralizada, fixados, indicadores, prévias ao hover, jump lists, reordenar por DnD, canto "mostrar desktop" [E] · deps: M4-09 · aceite: paridade
 - [ ] W11-05 · Menu iniciar completo (fixados reordenáveis, recomendados, pastas, busca de apps/arquivos/configurações) [E] · deps: M4-09 · aceite: navegável por teclado
