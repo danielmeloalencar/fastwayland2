@@ -117,7 +117,10 @@ impl ClientDragGrab {
         // dentro do mutex do ponteiro e isso causaria deadlock (observado no
         // ensaio M1-07). Usamos a última posição recebida em `motion`.
         self.emit(data, GrabPhase::End, self.last_pointer);
-        data.raise_shell();
+        data.grab_capture_pending = None;
+        // A cópia continua na cena até o WebKit commitar a moldura visível na
+        // posição final; soltá-la antes deixaria um quadro sem decoração.
+        data.grab_release_pending = Some((self.window.clone(), std::time::Instant::now()));
         data.send_snapshot();
         tracing::info!(
             window = self.window,
@@ -165,13 +168,10 @@ impl ClientDragGrab {
                 data.space.map_element(window, location, false);
             }
         }
-        data.raise_shell();
-        // O shell recorta o papel de parede e publica os buracos a partir do
-        // snapshot. Sem reenviá-lo durante o movimento, o DOM fica com a
-        // geometria antiga até o fim do grab (recorte "fantasma"). A referência
-        // envia a geometria a cada quadro e acumula o delta entre envios; aqui
-        // o mecanismo já moveu a janela, então basta publicar o estado a cada
-        // ~16 ms (um quadro) em vez de a cada evento bruto do ponteiro.
+        // A moldura já acompanha o cliente no compositor, usando o último
+        // buffer WebKit e apenas relocando o recorte. O snapshot limitado a um
+        // por quadro continua útil para a política JS (snap/preview), nunca
+        // como mecanismo de oclusão nem como pré-condição do movimento.
         if self.last_snapshot.elapsed() >= Duration::from_millis(16) {
             data.send_snapshot();
             self.last_snapshot = Instant::now();

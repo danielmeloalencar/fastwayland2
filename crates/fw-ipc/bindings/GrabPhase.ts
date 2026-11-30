@@ -5,4 +5,4 @@
  * O JS usa `start` para preparar snap/preview, `move` durante o arrasto e
  * `end` (ou `cancelled`) para decidir o encaixe final.
  */
-export type GrabPhase = "start" | "move" | "end";
+export type GrabPhase = "start" | "snapshot" | "move" | "end";

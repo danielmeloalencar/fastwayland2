@@ -23,7 +23,7 @@ use smithay::{
             DrmDevice, DrmDeviceFd, DrmError, DrmEvent,
         },
         libinput::{LibinputInputBackend, LibinputSessionInterface},
-        renderer::{element::surface::WaylandSurfaceRenderElement, gles::GlesRenderer},
+        renderer::gles::GlesRenderer,
         session::{libseat::LibSeatSession, Event as SessionEvent, Session},
         udev::{self, UdevBackend, UdevEvent},
         SwapBuffersError,
@@ -42,7 +42,10 @@ use smithay::{
     utils::{DeviceFd, Transform},
 };
 
-use crate::{CalloopData, Compositor};
+use crate::{
+    scene::{build_elements_for_output, FwRenderElement},
+    CalloopData, Compositor,
+};
 
 type ScanoutAllocator = GbmAllocator<DrmDeviceFd>;
 type ScanoutExporter = GbmFramebufferExporter<DrmDeviceFd>;
@@ -198,10 +201,7 @@ impl DrmBackend {
             let Some(output) = self.dm_outputs.get(&crtc).cloned() else {
                 return Ok(());
             };
-            let elements = data
-                .state
-                .space
-                .render_elements_for_output::<GlesRenderer>(&mut self.renderer, &output, 1.0)?;
+            let elements = build_elements_for_output(&mut data.state, &mut self.renderer, &output)?;
             let Some(scanout) = self.scanout_outputs.get_mut(&crtc) else {
                 return Ok(());
             };
@@ -720,10 +720,7 @@ fn handle_hotplug(event: UdevEvent, backend: &SharedDrmBackend, data: &mut Callo
                 output.add_mode(candidate_mode);
             }
         }
-        let elements = DrmOutputRenderElements::<
-            GlesRenderer,
-            WaylandSurfaceRenderElement<GlesRenderer>,
-        >::new();
+        let elements = DrmOutputRenderElements::<GlesRenderer, FwRenderElement>::new();
         match managed.output_manager.initialize_output(
             selected.crtc,
             selected.mode,
@@ -870,10 +867,7 @@ pub fn init_drm(
             .find(|entry| entry.name == selected.name)
             .map(|entry| entry.output.clone())
             .ok_or("output lógico não encontrado")?;
-        let elements = DrmOutputRenderElements::<
-            GlesRenderer,
-            WaylandSurfaceRenderElement<GlesRenderer>,
-        >::new();
+        let elements = DrmOutputRenderElements::<GlesRenderer, FwRenderElement>::new();
         let scanout = output_manager
             .initialize_output(
                 selected.crtc,

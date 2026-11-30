@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -17,7 +18,6 @@ import {
 } from "react";
 import type * as React from "react";
 import { createRoot } from "react-dom/client";
-import { visibleRegions, regionsToClipPath } from "@fast-wayland/core";
 import type {
   DesktopOptions,
   Edge,
@@ -79,7 +79,7 @@ export function cx(...values: Array<string | false | null | undefined>): string 
   return values.filter(Boolean).join(" ");
 }
 
-export type GrabPhase = "start" | "move" | "end";
+export type GrabPhase = "start" | "snapshot" | "move" | "end";
 
 interface EventMeta {
   phase?: GrabPhase;
@@ -102,7 +102,7 @@ type EventRecord =
 /** Evento enviado pelo compositor pelo IPC (`ShellMessage::Event`). */
 export interface WireEvent {
   type: "event";
-  event: "grab" | "windowMenu" | "windowRequest" | "keybind" | "hotplug";
+  event: "grab" | "frameCaptured" | "windowMenu" | "windowRequest" | "keybind" | "hotplug";
   window?: string;
   kind?: "move" | "resize";
   edge?: Edge | null;
@@ -117,6 +117,7 @@ export interface WireEvent {
 export interface DesktopState {
   windows: WindowState[];
   outputs: Output[];
+  workArea: Rect;
   workspaces: Workspace[];
   activeWorkspaceId: string;
   activeWindowId: string | null;
@@ -131,6 +132,7 @@ const DEFAULT_SESSION = { locked: false, user: "user", idle: false };
 let state: DesktopState = {
   windows: [],
   outputs: [],
+  workArea: { x: 0, y: 0, width: 1280, height: 800 },
   workspaces: [],
   activeWorkspaceId: "ws-1",
   activeWindowId: null,
@@ -153,21 +155,196 @@ function bridge(): FwBridge | null {
   return candidate && typeof candidate.send === "function" ? candidate : null;
 }
 
-/** Publica os buracos do plano do shell para o compositor (ADR-004). */
-export function publishHoles(): void {
+interface PublishedRegion {
+  id: string;
+  kind: "background" | "frame" | "overlay";
+  rect: Rect;
+  window?: string;
+  passthrough: boolean;
+  /** Recebe input, mas não copia o restante da página para o plano superior. */
+  hit_only?: boolean;
+  /** Raio externo da moldura, compartilhado com o recorte do cliente. */
+  radius?: number;
+}
+
+/** Evita reenviar regiões idênticas quando só o conteúdo/animação do DOM muda. */
+const lastPublishedRegions = new Map<string, string>();
+/** Janelas cuja moldura já foi copiada pelo compositor antes de esconder o DOM. */
+const frameCapturedWindows = new Set<string>();
+const overlayContentIds = new WeakMap<HTMLElement, string>();
+let nextOverlayContentId = 1;
+
+function containsRect(outer: Rect, inner: Rect): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y
+    && inner.x + inner.width <= outer.x + outer.width
+    && inner.y + inner.height <= outer.y + outer.height;
+}
+
+/** Calcula a área útil subtraindo as bordas reservadas por `<Layer exclusiveZone>`. */
+function workAreaForOutput(outputId: string): Rect {
+  const output = state.outputs.find((entry) => entry.id === outputId);
+  const area: Rect = { x: 0, y: 0, width: output?.width ?? 1280, height: output?.height ?? 800 };
+  if (typeof document === "undefined") return area;
+  for (const element of document.querySelectorAll<HTMLElement>("[data-fw-exclusive-zone]")) {
+    const zone = Number(element.dataset.fwExclusiveZone ?? 0);
+    if (!Number.isFinite(zone) || zone <= 0) continue;
+    if ((element.dataset.fwOutput ?? state.outputs[0]?.id ?? "output-0") !== outputId) continue;
+    const bounds = element.getBoundingClientRect();
+    switch (element.dataset.fwLayer) {
+      case "bottom": {
+        const top = Math.max(area.y, bounds.top);
+        if (top > area.y && top < area.y + area.height) area.height = top - area.y;
+        break;
+      }
+      case "top": {
+        const bottom = Math.min(area.y + area.height, bounds.bottom);
+        if (bottom > area.y) {
+          const delta = bottom - area.y;
+          area.y = bottom;
+          area.height -= delta;
+        }
+        break;
+      }
+      case "left": {
+        const right = Math.min(area.x + area.width, bounds.right);
+        if (right > area.x) {
+          const delta = right - area.x;
+          area.x = right;
+          area.width -= delta;
+        }
+        break;
+      }
+      case "right": {
+        const left = Math.max(area.x, bounds.left);
+        if (left > area.x && left < area.x + area.width) area.width = left - area.x;
+        break;
+      }
+    }
+  }
+  return area;
+}
+
+function measuredRadius(element: HTMLElement, declared?: string): number {
+  const declaredRadius = Number(declared);
+  if (Number.isFinite(declaredRadius) && declaredRadius >= 0) return declaredRadius;
+  const cssRadius = Number.parseFloat(
+    globalThis.getComputedStyle?.(element).borderTopLeftRadius ?? "0",
+  );
+  return Number.isFinite(cssRadius) ? Math.max(0, cssRadius) : 0;
+}
+
+/** Publica os recortes estáveis da página para a composição da ADR-007. */
+export function publishRegions(): void {
   const channel = bridge();
   if (!channel) return;
-  channel.send({
-    type: "holes",
-    output_id: state.outputs[0]?.id ?? "output-0",
-    regions: state.windows.map((window) => window.geometry),
-    mirror: [],
+  const byOutput = new Map<string, PublishedRegion[]>();
+  const ids = new Set<string>();
+  if (typeof document !== "undefined") {
+    for (const element of document.querySelectorAll<HTMLElement>("[data-fw-region]")) {
+      const id = element.dataset.fwRegion;
+      const kind = element.dataset.fwKind;
+      if (!id || ids.has(id) || (kind !== "background" && kind !== "frame" && kind !== "overlay")) continue;
+      const bounds = element.getBoundingClientRect();
+      if (bounds.width <= 0 || bounds.height <= 0 || element.getClientRects().length === 0) continue;
+      const outputId = element.dataset.fwOutput ?? state.outputs[0]?.id ?? "output-0";
+      const regions = byOutput.get(outputId) ?? [];
+      const radius = measuredRadius(element, element.dataset.fwRadius);
+      regions.push({
+        id,
+        kind,
+        rect: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+        ...(element.dataset.fwWindow ? { window: element.dataset.fwWindow } : {}),
+        passthrough: element.dataset.fwPassthrough === "true",
+        ...(element.dataset.fwHitOnly === "true" ? { hit_only: true } : {}),
+        radius,
+      });
+      ids.add(id);
+      byOutput.set(outputId, regions);
+    }
+
+    // Um Overlay ocupa a tela para receber o clique de dispensa, mas somente
+    // seus cartões devem ser copiados para cima das janelas. O mesmo vale para
+    // conteúdo que estoura uma Layer (miniaturas da taskbar, menus da bandeja).
+    // Sem esses recortes próprios, o cartão ficaria no plano do wallpaper ou
+    // uma região fullscreen pintaria o wallpaper por cima dos clientes.
+    const extraRoots = new Set<HTMLElement>();
+    for (const element of document.querySelectorAll<HTMLElement>("#fw-root *")) {
+      if (element.hasAttribute("data-fw-region")) continue;
+      let ancestor = element.parentElement;
+      let covered = false;
+      while (ancestor) {
+        if (extraRoots.has(ancestor)) {
+          covered = true;
+          break;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      if (covered) continue;
+      const overlay = element.closest<HTMLElement>("[data-fw-kind='overlay']");
+      if (!overlay) continue;
+      const hitOnly = overlay.dataset.fwHitOnly === "true";
+      if (hitOnly && element.parentElement !== overlay) continue;
+      const bounds = element.getBoundingClientRect();
+      if (bounds.width <= 0 || bounds.height <= 0 || element.getClientRects().length === 0) continue;
+      const rect = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+      if (!hitOnly) {
+        const outer = overlay.getBoundingClientRect();
+        if (containsRect(
+          { x: outer.x, y: outer.y, width: outer.width, height: outer.height },
+          rect,
+        )) continue;
+      }
+      extraRoots.add(element);
+      let id = overlayContentIds.get(element);
+      if (!id) {
+        id = `overlay:content:${nextOverlayContentId++}`;
+        overlayContentIds.set(element, id);
+      }
+      const outputId = overlay.dataset.fwOutput ?? state.outputs[0]?.id ?? "output-0";
+      const regions = byOutput.get(outputId) ?? [];
+      regions.push({
+        id,
+        kind: "overlay",
+        rect,
+        passthrough: overlay.dataset.fwPassthrough === "true",
+        radius: measuredRadius(element, element.dataset.fwRadius),
+      });
+      byOutput.set(outputId, regions);
+    }
+  }
+  if (byOutput.size === 0) byOutput.set(state.outputs[0]?.id ?? "output-0", []);
+  for (const [outputId, regions] of byOutput) {
+    const workArea = workAreaForOutput(outputId);
+    const signature = JSON.stringify({ regions, workArea });
+    if (lastPublishedRegions.get(outputId) === signature) continue;
+    lastPublishedRegions.set(outputId, signature);
+    channel.send({ type: "regions", output_id: outputId, regions, work_area: workArea });
+  }
+}
+
+let publishFrame: number | null = null;
+
+function schedulePublishRegions(): void {
+  if (publishFrame !== null || typeof window === "undefined" || typeof requestAnimationFrame !== "function") {
+    if (publishFrame === null && (typeof window === "undefined" || typeof requestAnimationFrame !== "function")) {
+      publishRegions();
+    }
+    return;
+  }
+  publishFrame = requestAnimationFrame(() => {
+    publishFrame = null;
+    publishRegions();
   });
+}
+
+/** @deprecated A ADR-007 substitui holes por regiões tipadas. */
+export function publishHoles(): void {
+  publishRegions();
 }
 
 function notify(): void {
   for (const listener of listeners) listener();
-  publishHoles();
+  schedulePublishRegions();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -181,6 +358,17 @@ function getSnapshot(): DesktopState {
 
 function dispatch(command: Command): void {
   for (const handler of commandHandlers) handler(command);
+  // Toda decisão da política (fechar, minimizar, mover, maximizar, …) precisa
+  // chegar ao compositor: o store de testes observa os comandos, mas quem
+  // aplica o estado é o Rust. `setGeometry` já tem o protocolo de transação
+  // com serial próprio e é enviado por `makeWindow().setGeometry`.
+  if (command.type !== "setGeometry") {
+    bridge()?.send({
+      type: "command",
+      id: nextSerial++,
+      command,
+    });
+  }
   if (command.type === "setGeometry") {
     state = {
       ...state,
@@ -202,6 +390,7 @@ export interface WireSnapshot {
   windows?: WireWindow[];
   outputId?: string;
   workArea?: Rect;
+  outputs?: Output[];
   session?: Partial<DesktopState["session"]>;
 }
 
@@ -219,7 +408,16 @@ export function applySnapshot(snapshot: WireSnapshot): void {
   const session = snapshot.session
     ? { ...state.session, ...snapshot.session }
     : state.session;
-  setMockState({ windows, session });
+  const minimized = new Set(windows.filter((window) => window.minimized).map((window) => window.id));
+  for (const id of frameCapturedWindows) {
+    if (!minimized.has(id)) frameCapturedWindows.delete(id);
+  }
+  setMockState({
+    windows,
+    outputs: snapshot.outputs ?? state.outputs,
+    workArea: snapshot.workArea ?? state.workArea,
+    session,
+  });
 }
 
 /** Entrega eventos do compositor à política do desktop e ao store de testes. */
@@ -228,8 +426,29 @@ export function receiveEvent(message: WireEvent): void {
   const recordEvent = (event: EventRecord) => {
     state = { ...state, events: [...state.events, event] };
   };
+  if (message.event === "frameCaptured" && message.window) {
+    frameCapturedWindows.add(message.window);
+    notify();
+    return;
+  }
   if (message.event === "grab" && message.window) {
     const phase = message.phase ?? "start";
+    // `snapshot` só avisa que o compositor já copiou a moldura. O DOM esconde
+    // a janela, mas a política do desktop não recebe um segundo `start`.
+    if (phase === "snapshot") {
+      recordEvent({
+        type: "grab",
+        window: message.window,
+        kind: message.kind ?? "move",
+        edge: message.edge ?? undefined,
+        pointer: message.pointer ?? { x: 0, y: 0 },
+        outputId: message.output_id ?? "output-0",
+        phase,
+        cancelled: message.cancelled ?? false,
+      });
+      notify();
+      return;
+    }
     const command: Command = {
       type: message.kind === "resize" ? "startResize" : "startMove",
       window: message.window,
@@ -304,6 +523,7 @@ export function resetMockState(): void {
   state = {
     windows: [],
     outputs: [],
+    workArea: { x: 0, y: 0, width: 1280, height: 800 },
     workspaces: [],
     activeWorkspaceId: "ws-1",
     activeWindowId: null,
@@ -312,6 +532,7 @@ export function resetMockState(): void {
     session: { ...DEFAULT_SESSION },
     events: [],
   };
+  frameCapturedWindows.clear();
   notify();
 }
 
@@ -403,6 +624,36 @@ export const defineDesktop = (options: DesktopOptions): DesktopOptions => option
 
 const mounted = new WeakMap<Element, { render(app: ReactNode): void }>();
 
+function RegionObserver({ children }: { children?: ReactNode }): ReactNode {
+  useEffect(() => {
+    schedulePublishRegions();
+  });
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    const root = document.getElementById("fw-root");
+    if (!root) return;
+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedulePublishRegions);
+    const observeRegions = () => {
+      resize?.observe(root);
+      for (const element of root.querySelectorAll("[data-fw-region]")) resize?.observe(element);
+    };
+    const mutations = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {
+      observeRegions();
+      schedulePublishRegions();
+    });
+    mutations?.observe(root, { attributes: true, childList: true, subtree: true });
+    observeRegions();
+    window.addEventListener("resize", schedulePublishRegions);
+    schedulePublishRegions();
+    return () => {
+      mutations?.disconnect();
+      resize?.disconnect();
+      window.removeEventListener("resize", schedulePublishRegions);
+    };
+  }, []);
+  return children;
+}
+
 export const Shell = {
   mount(app: ReactNode, options?: DesktopOptions): void {
     if (options) {
@@ -428,7 +679,7 @@ export const Shell = {
       root = { render: (tree: ReactNode) => reactRoot.render(tree) };
       mounted.set(host, root);
     }
-    root.render(app);
+    root.render(createElement(RegionObserver, null, app));
   },
 };
 
@@ -445,19 +696,14 @@ export const Outputs: (props: { children?: ReactNode }) => ReactNode = ({ childr
 };
 
 export const Desktop: React.ComponentType<DesktopProps> = ({ children, onDropFiles: _onDropFiles, ...props }) => {
-  const windows = useWindows();
   const output = useOutput();
-  // O shell é uma única surface transparente sobre os clientes. O fundo não
-  // pode pintar onde há janela, senão o papel de parede esconde o cliente:
-  // recortamos as geometrias das janelas com o mesmo evenodd usado nas molduras.
-  const area = { x: output.x, y: output.y, width: output.width, height: output.height };
-  const clip = windows.length
-    ? regionsToClipPath(visibleRegions(area, windows.map((window) => window.geometry)))
-    : undefined;
   return createElement("div", {
     ...props,
+    "data-fw-region": `background:${output.id}`,
+    "data-fw-kind": "background",
+    "data-fw-output": output.id,
     className: cx("fw-desktop", props.className),
-    style: { ...FULL_OUTPUT, ...props.style, clipPath: clip },
+    style: { ...FULL_OUTPUT, ...props.style },
   }, children);
 };
 
@@ -471,9 +717,9 @@ export const WindowLayer: (props: {
 }) => ReactNode = ({ decoration: Decoration, filter, workspace }) => {
   const windows = useWindows();
   const output = useOutput();
+  const frozenGeometries = useRef(new Map<string, Rect>());
   const visible = windows.filter((window) =>
     window.workspaceId === (workspace ?? state.activeWorkspaceId)
-    && !window.minimized
     && window.outputId === output.id
     && (filter ? filter(window) : true),
   );
@@ -481,13 +727,32 @@ export const WindowLayer: (props: {
     "div",
     { className: "fw-window-layer", style: FULL_OUTPUT },
     visible.map((window) => {
-      const rect = window.geometry;
-      const style = {
+      const grabs = state.events
+        .flatMap((event) => event.type === "grab" && event.window === window.id ? [event] : [])
+        .reverse();
+      const lastGrab = grabs[0];
+      const lastStart = grabs.findIndex((event) => event.phase === "start");
+      const snapshotReady = lastStart >= 0
+        && grabs.slice(0, lastStart).some((event) => event.phase === "snapshot");
+      const grabbing = lastGrab?.type === "grab" && lastGrab.phase !== "end";
+      if (grabbing && !frozenGeometries.current.has(window.id)) {
+        frozenGeometries.current.set(window.id, window.geometry);
+      } else if (!grabbing) {
+        frozenGeometries.current.delete(window.id);
+      }
+      // O compositor já copiou a moldura e a move sem depender do WebKit.
+      // Esconder o DOM evita que o fundo copie posições antigas da decoração
+      // (rastro) e dispensa qualquer re-layout durante o arrasto.
+      const rect = grabbing ? frozenGeometries.current.get(window.id) ?? window.geometry : window.geometry;
+      const style: CSSProperties = {
         position: "absolute",
         left: rect.x,
         top: rect.y,
         width: rect.width,
         height: rect.height,
+        ...((grabbing && snapshotReady)
+          || (window.minimized && frameCapturedWindows.has(window.id))
+          ? { visibility: "hidden" } : {}),
       };
       return createElement(
         WindowContext.Provider,
@@ -499,22 +764,78 @@ export const WindowLayer: (props: {
 };
 
 export const Window = {
-  Frame: (({ children, className, ...props }: HTMLAttributes<HTMLDivElement>) => {
+  Frame: (({ children, className, style, radius, shadow, enter: _enter, exit: _exit, ...props }: WindowFrameProps) => {
     const window = useWindow();
-    const windows = useWindows();
-    const index = windows.findIndex((entry) => entry.id === window.id);
-    const opaqueAbove = windows.slice(index + 1).map((entry) => entry.geometry);
-    const clip = opaqueAbove.length ? regionsToClipPath(visibleRegions(window.geometry, opaqueAbove)) : undefined;
+    const output = useOutput();
+    const shadows: Record<string, string> = {
+      none: "none",
+      sm: "0 2px 8px rgba(0,0,0,.18)",
+      md: "0 8px 24px rgba(0,0,0,.24)",
+      lg: "0 16px 48px rgba(0,0,0,.32)",
+    };
     return createElement(
       "div",
-      { ...props, className: cx("fw-frame", className), style: { ...props.style, clipPath: clip } },
+      {
+        ...props,
+        "data-fw-region": `frame:${window.id}`,
+        "data-fw-kind": "frame",
+        "data-fw-output": output.id,
+        "data-fw-window": window.id,
+        ...(radius !== undefined ? { "data-fw-radius": String(radius) } : {}),
+        className: cx("fw-frame", className),
+        // A geometria publicada no snapshot é a área do cliente. A moldura
+        // cresce para fora dela: titlebar + Surface ficam acima/em volta do
+        // conteúdo, como frame−hole na referência, sem cobrir suas primeiras
+        // linhas. O compositor desenha apenas Frame menos Surface.
+        style: {
+          position: "absolute",
+          left: 0,
+          bottom: 0,
+          width: "100%",
+          borderRadius: radius,
+          // Sem recorte, a titlebar (filha) pinta os cantos que o border-radius
+          // deixou transparentes: o topo fica reto no buffer do WebKit.
+          overflow: "hidden",
+          boxShadow: shadow === undefined ? undefined : shadows[shadow] ?? shadow,
+          ...style,
+        },
+      },
       children,
     );
   }) as React.ComponentType<WindowFrameProps>,
-  Surface: (({ className, ...props }: HTMLAttributes<HTMLDivElement>) =>
-    createElement("div", { ...props, className: cx("fw-surface", className) })) as React.ComponentType<HTMLAttributes<HTMLDivElement>>,
-  Preview: (({ window: windowId, className, ...props }: HTMLAttributes<HTMLDivElement> & { window: string }) =>
-    createElement("div", { ...props, "data-window": windowId, className: cx("fw-preview", className) })) as React.ComponentType<WindowPreviewProps>,
+  Surface: (({ className, style, ...props }: HTMLAttributes<HTMLDivElement>) => {
+    const window = useWindow();
+    const output = useOutput();
+    return createElement("div", {
+      ...props,
+      "data-fw-region": `surface:${window.id}`,
+      "data-fw-kind": "frame",
+      "data-fw-output": output.id,
+      "data-fw-window": window.id,
+      "data-fw-passthrough": "true",
+      className: cx("fw-surface", className),
+      style: {
+        display: "block",
+        width: "100%",
+        height: window.geometry.height,
+        flex: "0 0 auto",
+        ...style,
+      },
+    });
+  }) as React.ComponentType<HTMLAttributes<HTMLDivElement>>,
+  Preview: (({ window: windowId, className, ...props }: HTMLAttributes<HTMLDivElement> & { window: string }) => {
+    const id = useId();
+    const output = useOutput();
+    return createElement("div", {
+      ...props,
+      "data-window": windowId,
+      "data-fw-region": `preview:${windowId}:${id}`,
+      "data-fw-kind": "overlay",
+      "data-fw-output": output.id,
+      "data-fw-window": windowId,
+      className: cx("fw-preview", className),
+    });
+  }) as React.ComponentType<WindowPreviewProps>,
 };
 
 export const TitleBar: React.ComponentType<HTMLAttributes<HTMLDivElement>> = ({ children, ...props }) => {
@@ -560,18 +881,56 @@ const ACTIONS: Record<string, (window: WindowState) => void> = {
   close: (window) => window.close(),
 };
 
+const ACTION_GLYPHS: Record<string, string> = {
+  minimize: "—",
+  maximize: "□",
+  restore: "❐",
+  fullscreen: "⛶",
+  close: "×",
+};
+
+const ACTION_LABELS: Record<string, string> = {
+  minimize: "Minimizar",
+  maximize: "Maximizar",
+  restore: "Restaurar",
+  fullscreen: "Tela inteira",
+  close: "Fechar",
+};
+
+/** Estilo mínimo dos botões de decoração: o tema pode substituir tudo. */
+function ensureWindowButtonStyle(): void {
+  if (typeof document === "undefined" || document.getElementById("fw-window-button-style")) return;
+  const style = document.createElement("style");
+  style.id = "fw-window-button-style";
+  style.textContent = [
+    "[data-fw-window-button]{display:grid;place-items:center;font-size:11px;line-height:1}",
+    "[data-fw-window-button]:hover{background:rgba(0,0,0,.07)}",
+    "[data-fw-window-button=close]:hover{background:#c42b1c;color:#fff}",
+  ].join("");
+  document.head.append(style);
+}
+
 export const WindowButton: React.ComponentType<WindowButtonProps> = ({ action, children, onClick, ...props }) => {
   const window = useWindow();
+  ensureWindowButtonStyle();
   return createElement(
     "button",
     {
       ...props,
+      type: "button",
+      "data-fw-window-button": action,
+      "aria-label": props["aria-label"] ?? ACTION_LABELS[action],
+      onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
+        // Um botão da moldura não pode iniciar o arrasto da janela.
+        event.stopPropagation();
+        props.onPointerDown?.(event);
+      },
       onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
         onClick?.(event);
         ACTIONS[action]?.(window);
       },
     },
-    children,
+    children ?? ACTION_GLYPHS[action],
   );
 };
 
@@ -607,18 +966,40 @@ export const Layer: React.ComponentType<HTMLAttributes<HTMLDivElement> & {
   exclusiveZone?: number;
   keyboard?: "none" | "on-demand" | "exclusive";
   passthrough?: boolean;
-}> = ({ position, exclusiveZone: _zone, keyboard: _keyboard, passthrough: _passthrough, ...props }) =>
-  createElement("div", {
+}> = ({ position, exclusiveZone: _zone, keyboard: _keyboard, passthrough = false, ...props }) => {
+  const id = useId();
+  const output = useOutput();
+  return createElement("div", {
     ...props,
     "data-layer": position,
+    "data-fw-layer": position,
+    "data-fw-exclusive-zone": String(_zone ?? 0),
+    "data-fw-region": `overlay:layer:${id}`,
+    "data-fw-kind": "overlay",
+    "data-fw-output": output.id,
+    "data-fw-passthrough": passthrough ? "true" : "false",
     className: cx("fw-layer", props.className),
-    style: { ...LAYER_STYLES[position], ...props.style },
+    style: { ...LAYER_STYLES[position], pointerEvents: passthrough ? "none" : "auto", ...props.style },
   }, props.children);
+};
 
-export const Overlay: React.ComponentType<{ children?: ReactNode; onDismiss(): void; dim?: boolean }> = ({ children, onDismiss, dim }) =>
-  createElement("div", { className: "fw-overlay", "data-dim": dim ? "true" : "false", onClick: onDismiss, onKeyDown: (event: React.KeyboardEvent) => {
-    if (event.key === "Escape") onDismiss();
-  } }, children);
+export const Overlay: React.ComponentType<{ children?: ReactNode; onDismiss(): void; dim?: boolean }> = ({ children, onDismiss, dim }) => {
+  const id = useId();
+  const output = useOutput();
+  return createElement("div", {
+    className: "fw-overlay",
+    "data-fw-region": `overlay:menu:${id}`,
+    "data-fw-kind": "overlay",
+    "data-fw-output": output.id,
+    "data-fw-hit-only": "true",
+    "data-dim": dim ? "true" : "false",
+    style: FULL_OUTPUT,
+    onClick: onDismiss,
+    onKeyDown: (event: React.KeyboardEvent) => {
+      if (event.key === "Escape") onDismiss();
+    },
+  }, children);
+};
 
 export const Lock: React.ComponentType<{ children?: ReactNode }> = ({ children }) => {
   const { locked } = useSession();
@@ -688,10 +1069,7 @@ export function useOutput(): Output {
 }
 
 export function useWorkArea(): Rect {
-  const output = useOutput();
-  const layers = useStore((snapshot) => snapshot.events.length);
-  void layers;
-  return { x: output.x, y: output.y, width: output.width, height: output.height };
+  return useStore((snapshot) => snapshot.workArea);
 }
 
 export function useWindowGrab(handlers: {

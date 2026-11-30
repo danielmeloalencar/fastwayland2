@@ -12,7 +12,6 @@ use smithay::{
         input::ButtonState,
         renderer::{
             damage::OutputDamageTracker,
-            element::surface::WaylandSurfaceRenderElement,
             gles::{GlesRenderer, GlesTarget},
             ExportMem, Frame, Renderer,
         },
@@ -44,6 +43,42 @@ impl Capture {
             path: PathBuf::from(path),
             frame,
         })
+    }
+}
+
+/// Captura depuradora de uma sequência arbitrária de quadros (evidência
+/// visual de arrasto/fantasma/cantos), independente das transações de
+/// geometria. Ativada por `FW_COMPOSITOR_CAPTURE_SERIES=<diretório>`; grava um
+/// PPM a cada `FW_COMPOSITOR_CAPTURE_SERIES_EVERY` redraws (padrão 6), até
+/// `FW_COMPOSITOR_CAPTURE_SERIES_MAX` quadros (padrão 200).
+struct CaptureSeries {
+    directory: PathBuf,
+    every: u64,
+    max: u64,
+    captured: u64,
+}
+
+impl CaptureSeries {
+    fn from_env() -> Result<Option<Self>, Box<dyn Error>> {
+        let Some(directory) = std::env::var_os("FW_COMPOSITOR_CAPTURE_SERIES") else {
+            return Ok(None);
+        };
+        let directory = PathBuf::from(directory);
+        std::fs::create_dir_all(&directory)?;
+        let every = std::env::var("FW_COMPOSITOR_CAPTURE_SERIES_EVERY")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(6);
+        let max = std::env::var("FW_COMPOSITOR_CAPTURE_SERIES_MAX")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(200);
+        Ok(Some(Self {
+            directory,
+            every: every.max(1),
+            max,
+            captured: 0,
+        }))
     }
 }
 
@@ -151,6 +186,7 @@ pub fn init_winit(
     data.state.space.map_output(&output, (0, 0));
     let mut damage_tracker = OutputDamageTracker::from_output(&output);
     let capture = Capture::from_env();
+    let mut capture_series = CaptureSeries::from_env()?;
     let mut capture_sequence = CaptureSequence::from_env()?;
     let mut redraws = 0_u64;
 
@@ -176,57 +212,75 @@ pub fn init_winit(
                     let capture_size = (damage.size.w, damage.size.h).into();
                     match backend.bind() {
                         Ok((renderer, mut framebuffer)) => {
-                            match smithay::desktop::space::render_output::<
-                                _,
-                                WaylandSurfaceRenderElement<GlesRenderer>,
-                                _,
-                                _,
-                            >(
-                                &output,
-                                renderer,
-                                &mut framebuffer,
-                                1.0,
-                                0,
-                                [&state.space],
-                                &[],
-                                &mut damage_tracker,
-                                [0.1, 0.1, 0.1, 1.0],
-                            ) {
-                                Ok(_) => {
-                                    redraws += 1;
-                                    if capture
-                                        .as_ref()
-                                        .is_some_and(|capture| capture.frame == redraws)
-                                    {
-                                        if let Some(capture) = &capture {
-                                            if let Err(error) = capture_frame(
-                                                renderer,
-                                                &mut framebuffer,
-                                                capture_size,
-                                                &capture.path,
+                            match crate::scene::build_elements_for_output(state, renderer, &output)
+                            {
+                                Ok(elements) => {
+                                    match damage_tracker.render_output(
+                                        renderer,
+                                        &mut framebuffer,
+                                        0,
+                                        &elements,
+                                        [0.1, 0.1, 0.1, 1.0],
+                                    ) {
+                                        Ok(_) => {
+                                            redraws += 1;
+                                            if let Some(series) = capture_series.as_mut() {
+                                                if redraws % series.every == 0
+                                                    && series.captured < series.max
+                                                {
+                                                    series.captured += 1;
+                                                    let path = series.directory.join(format!(
+                                                        "series-{:04}-r{redraws}.ppm",
+                                                        series.captured
+                                                    ));
+                                                    if let Err(error) = capture_frame(
+                                                        renderer,
+                                                        &mut framebuffer,
+                                                        capture_size,
+                                                        &path,
+                                                    ) {
+                                                        tracing::error!(%error, "falha ao capturar série");
+                                                    }
+                                                }
+                                            }
+                                            if capture
+                                                .as_ref()
+                                                .is_some_and(|capture| capture.frame == redraws)
+                                            {
+                                                if let Some(capture) = &capture {
+                                                    if let Err(error) = capture_frame(
+                                                        renderer,
+                                                        &mut framebuffer,
+                                                        capture_size,
+                                                        &capture.path,
+                                                    ) {
+                                                        tracing::error!(%error, "falha ao capturar quadro");
+                                                    }
+                                                }
+                                            }
+                                            if let (Some(sequence), Some(applied)) = (
+                                                capture_sequence.as_mut(),
+                                                state.geometry.last_applied.as_ref(),
                                             ) {
-                                                tracing::error!(%error, "falha ao capturar quadro");
+                                                if let Err(error) = sequence.capture(
+                                                    renderer,
+                                                    &mut framebuffer,
+                                                    capture_size,
+                                                    redraws,
+                                                    applied,
+                                                ) {
+                                                    tracing::error!(%error, "falha ao capturar sequência");
+                                                    state.loop_signal.stop();
+                                                }
                                             }
                                         }
-                                    }
-                                    if let (Some(sequence), Some(applied)) = (
-                                        capture_sequence.as_mut(),
-                                        state.geometry.last_applied.as_ref(),
-                                    ) {
-                                        if let Err(error) = sequence.capture(
-                                            renderer,
-                                            &mut framebuffer,
-                                            capture_size,
-                                            redraws,
-                                            applied,
-                                        ) {
-                                            tracing::error!(%error, "falha ao capturar sequência");
-                                            state.loop_signal.stop();
+                                        Err(error) => {
+                                            tracing::error!(?error, "falha ao renderizar saída winit");
                                         }
                                     }
                                 }
                                 Err(error) => {
-                                    tracing::error!(?error, "falha ao renderizar saída winit");
+                                    tracing::error!(%error, "falha ao montar a cena winit");
                                 }
                             }
                         }

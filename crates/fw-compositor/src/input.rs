@@ -10,7 +10,7 @@ use smithay::{
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, SERIAL_COUNTER},
-    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
+    wayland::compositor::get_parent,
 };
 
 use crate::Compositor;
@@ -157,54 +157,45 @@ impl Compositor {
         };
         let serial = SERIAL_COUNTER.next_serial();
         if state == ButtonState::Pressed && !pointer.is_grabbed() {
-            if let Some((window, _)) = self
-                .space
-                .element_under(pointer.current_location())
-                .map(|(window, location)| (window.clone(), location))
-            {
-                let app_id = window.toplevel().and_then(|toplevel| {
-                    with_states(toplevel.wl_surface(), |states| {
-                        states
-                            .data_map
-                            .get::<XdgToplevelSurfaceData>()
-                            .and_then(|data| data.lock().ok())
-                            .and_then(|data| data.app_id.clone())
+            let target = self
+                .surface_under(pointer.current_location())
+                .map(|(surface, _)| {
+                    let mut root = surface;
+                    while let Some(parent) = get_parent(&root) {
+                        root = parent;
+                    }
+                    root
+                });
+            let window = target.as_ref().and_then(|surface| {
+                self.space
+                    .elements()
+                    .find(|window| {
+                        window
+                            .toplevel()
+                            .is_some_and(|toplevel| toplevel.wl_surface() == surface)
                     })
-                });
-                tracing::info!(
-                    location = ?pointer.current_location(),
-                    app_id,
-                    "botão do ponteiro direcionado"
-                );
-                self.space.raise_element(&window, true);
-                self.raise_shell();
-                if self.shell_surface.is_some() {
-                    let shell_on_top = self.shell_surface.as_ref().is_some_and(|shell| {
-                        self.space.elements().last().and_then(|window| {
-                            window
-                                .toplevel()
-                                .map(|toplevel| toplevel.wl_surface() == shell)
-                        }) == Some(true)
-                    });
-                    tracing::info!(shell_on_top, "ordem do plano do shell após clique");
+                    .cloned()
+            });
+            let is_shell = target.as_ref() == self.shell_surface.as_ref();
+            tracing::info!(
+                location = ?pointer.current_location(),
+                is_shell,
+                has_client = window.is_some(),
+                "botão do ponteiro direcionado"
+            );
+            if let (Some(window), false) = (window.as_ref(), is_shell) {
+                self.space.raise_element(window, true);
+            }
+            self.space.elements().for_each(|candidate| {
+                let activated = !is_shell && Some(candidate) == window.as_ref();
+                candidate.set_activated(activated);
+                if let Some(toplevel) = candidate.toplevel() {
+                    toplevel.send_pending_configure();
                 }
-                self.space.elements().for_each(|candidate| {
-                    candidate.set_activated(candidate == &window);
-                    if let Some(toplevel) = candidate.toplevel() {
-                        toplevel.send_pending_configure();
-                    }
-                });
-                if let Some(toplevel) = window.toplevel() {
-                    keyboard.set_focus(self, Some(toplevel.wl_surface().clone()), serial);
-                }
-            } else {
-                self.space.elements().for_each(|window| {
-                    window.set_activated(false);
-                    if let Some(toplevel) = window.toplevel() {
-                        toplevel.send_pending_configure();
-                    }
-                });
-                keyboard.set_focus(self, Option::<WlSurface>::None, serial);
+            });
+            match target {
+                Some(surface) => keyboard.set_focus(self, Some(surface), serial),
+                None => keyboard.set_focus(self, Option::<WlSurface>::None, serial),
             }
         }
         pointer.button(

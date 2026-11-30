@@ -38,7 +38,9 @@ interface WindowState {
   tiled: { left: boolean; right: boolean; top: boolean; bottom: boolean };
   decorations: "server" | "client" | "none";
   capabilities: { minimize: boolean; maximize: boolean; fullscreen: boolean; windowMenu: boolean };
-  // comandos (assíncronos, otimistas)
+  // comandos (assíncronos, otimistas). No runtime fw://, todos são enviados
+  // ao compositor como `ShellMessage::Command`; `onCommand` continua vendo
+  // o mesmo comando para testes/política.
   focus(): void; raise(): void; close(): void; minimize(): void; restore(): void;
   toggleMaximize(): void; toggleFullscreen(): void;
   moveToWorkspace(id: string): void; moveToOutput(id: string): void;
@@ -64,10 +66,10 @@ interface Output {
 | `WindowLayer` | `layout?`, `decoration?: Component`, `workspace?`, `filter?`. Com `scale ≠ 1` entra em **modo mirror**: janelas do workspace escaladas dentro da caixa pai, sem decoração, com `interactive={false}`; nesse modo `layout` e `decoration` podem ser omitidos |
 | `Window.Frame` | moldura do servidor. Props: `className`, `radius`, `shadow: "none"|"sm"|"md"|"lg"|string`, `enter`/`exit: {scale?,opacity?,duration}`. Publica uma região associada ao cliente; a oclusão é resolvida pela z-order do compositor (ADR-007) |
 | `Window.Surface` | área transparente associada ao cliente; o compositor posiciona a surface nessa geometria |
-| `Window.Preview` | buraco `mirror` ao vivo da janela (`window: id`), preenche a caixa em modo `contain`; aceita `className` e demais props de `HTMLAttributes<HTMLDivElement>` |
+| `Window.Preview` | buraco `mirror` ao vivo da janela (`window: id`), preenche a caixa em modo `contain`; aceita `className`, `style` e demais props de `HTMLAttributes<HTMLDivElement>`. A cor/opacidade do cartão é pintada pelo compositor abaixo do espelho, cobrindo as sobras do `contain` |
 | `TitleBar` | inicia mover ao arrastar; duplo clique = `toggleMaximize`; clique direito = `showMenu`; props `onDoubleClick`, `onContextMenu` sobrescrevem |
 | `WindowIcon`, `WindowTitle` | ícone e título da janela do contexto |
-| `WindowButton` | `action: "minimize"|"maximize"|"restore"|"fullscreen"|"close"`; executa a ação por padrão |
+| `WindowButton` | `action: "minimize"|"maximize"|"restore"|"fullscreen"|"close"`; executa a ação por padrão, desenha um glifo quando `children` é omitido e não repassa o `pointerdown` para o `TitleBar` (evita arrasto ao clicar) |
 | `ResizeHandles` | `thickness`; bordas/cantos que chamam `startResize` |
 | `Layer` | região overlay do shell, acima das janelas. `position: "bottom"|"top"|"left"|"right"|"fill"|"center"|"overlay"`, `exclusiveZone?: number`, `keyboard?: "none"|"on-demand"|"exclusive"`, `passthrough?: boolean`. Captura ponteiro só nas caixas dos descendentes interativos; filhos podem transbordar |
 | `Overlay` | camada modal cobrindo o output: captura ponteiro, `Esc`/clique fora ⇒ `onDismiss`, teclado exclusivo enquanto montado. Props: `onDismiss`, `dim?: boolean` |
@@ -138,7 +140,21 @@ function hitTest<T extends HitTestTarget>(point: Point, targets: readonly T[]): 
 
 `hitTest` percorre `targets` já ordenados do topo para a base e retorna o próprio alvo atingido. Sem `inputRects`, usa `rect`; com `inputRects` (inclusive vazio), usa somente essas regiões, nas mesmas coordenadas lógicas do output. `passthrough: true` ignora o alvo e continua a busca. Retângulos usam intervalos semiabertos: as bordas esquerda/superior pertencem à região, e as direita/inferior não.
 
-### 3.3 Transações de geometria
+### 3.3 Publicação de regiões (ADR-007)
+
+`Shell.mount` marca automaticamente `Desktop`, `Window.Frame`, `Window.Surface`, `Layer` e `Overlay` com metadados DOM e publica a lista completa por output após cada layout. Não é necessário chamá-la diretamente em desktops escritos com o SDK.
+
+```ts
+function publishRegions(): void;                 // recalcula e envia todas as regiões do output
+/** @deprecated ADR-007: permanece apenas como alias de publishRegions(). */
+function publishHoles(): void;
+```
+
+Cada região tem `id` estável, `kind: "background" | "frame" | "overlay"`, `rect` em coordenadas locais do output, `window?` com o id Wayland do cliente associado e `passthrough`. `Window.Surface` é publicada como região `frame` com `passthrough: true`: ela não desenha nem captura ponteiro, permitindo que o cliente receba o input dentro da moldura SSD. O compositor recorta o buffer WebKit já commitado, mantém os ids entre quadros e interpola as regiões de moldura com a geometria atual do cliente durante grabs; o JS continua responsável apenas pela aparência e pela política.
+
+O mesmo envelope `regions` carrega `work_area` (`Rect` opcional). A política calcula essa área no DOM subtraindo as bordas reservadas por `<Layer exclusiveZone>` e o compositor a usa como limite de maximize/snap e a devolve no snapshot como `Snapshot.workArea`. Sem publicação, o output inteiro é usado. Assim, a taskbar reserva 48 px sem exigir que o cliente saiba da barra.
+
+### 3.4 Transações de geometria
 
 `GeometryTransactionQueue`, disponível no core e no `fw-mock`, é o equivalente determinístico da fila do compositor usada por `win.setGeometry()`:
 
@@ -165,6 +181,8 @@ function useOutputs(): Output[];
 function useOutput(): Output;
 function useWorkArea(): Rect;                   // output menos exclusiveZones
 ```
+
+`useWorkArea()` lê `workArea` do snapshot publicado pelo compositor; as mudanças também chegam ao `WindowState.geometry` após maximize/snap.
 
 `useWindowGrab({ onStart?, onMove?, onEnd? })` — evento `{ window: WindowState, kind: "move"|"resize", edge?: Edge, pointer: Point, outputId: string, cancelled?: boolean }` (inclui janelas CSD).
 `useWindowMenuRequests(handler: (window: WindowState, at: Point) => void): void` — `show_window_menu` do cliente ou `win.showMenu()`.

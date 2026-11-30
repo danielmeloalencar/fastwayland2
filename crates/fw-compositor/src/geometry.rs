@@ -1,4 +1,10 @@
-use std::{collections::BTreeMap, error::Error, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    collections::{BTreeMap, HashSet},
+    error::Error,
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
 
 use fw_ipc::{
     messages::{
@@ -14,9 +20,10 @@ use smithay::{
         calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction},
         wayland_server::{protocol::wl_surface::WlSurface, Resource},
     },
+    utils::{Point, Rectangle, Size},
     wayland::{
         compositor::with_states,
-        shell::xdg::{SurfaceCachedState, XdgToplevelSurfaceData},
+        shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
     },
 };
 
@@ -178,6 +185,88 @@ impl Compositor {
         }
     }
 
+    fn toplevel_for(&self, id: &str) -> Option<ToplevelSurface> {
+        self.space.elements().find_map(|window| {
+            let toplevel = window.toplevel()?;
+            (toplevel.wl_surface().id().to_string() == id).then(|| toplevel.clone())
+        })
+    }
+
+    /// Comandos do shell privilegiado. A política roda no JS, mas o efeito
+    /// (fechar, maximizar, mover…) tem de ser aplicado aqui no compositor.
+    fn handle_desktop_command(&mut self, command: Command) {
+        match command {
+            Command::Close { window } => {
+                if let Some(toplevel) = self.toplevel_for(&window) {
+                    toplevel.send_close();
+                    tracing::info!(window, "close enviado ao cliente");
+                } else {
+                    tracing::warn!(window, "close para janela inexistente");
+                }
+            }
+            Command::Minimize { window } => {
+                // Não marcar `minimized` ainda: primeiro o compositor copia a
+                // moldura e o SDK esconde o DOM. Só no commit seguinte a janela
+                // deixa de ser desenhada, sem quadro de moldura vazia.
+                self.grab_capture_pending = Some((window.clone(), false));
+                self.window_geometry_targets.remove(&window);
+                tracing::info!(window, "minimize iniciado pelo shell");
+            }
+            Command::ToggleMaximize { window } => {
+                let expanded = self
+                    .window_flags
+                    .get(&window)
+                    .is_some_and(|flags| flags.maximized || flags.fullscreen);
+                if let Some(toplevel) = self.toplevel_for(&window) {
+                    self.apply_window_state(&toplevel, !expanded, false);
+                }
+            }
+            Command::ToggleFullscreen { window } => {
+                let expanded = self
+                    .window_flags
+                    .get(&window)
+                    .is_some_and(|flags| flags.maximized || flags.fullscreen);
+                if let Some(toplevel) = self.toplevel_for(&window) {
+                    self.apply_window_state(&toplevel, false, !expanded);
+                }
+            }
+            Command::Focus { window } | Command::Raise { window } => {
+                self.minimize_pending = None;
+                if let Some(flags) = self.window_flags.get_mut(&window) {
+                    if flags.minimized {
+                        self.grab_release_pending =
+                            Some((window.clone(), std::time::Instant::now()));
+                    }
+                    flags.minimized = false;
+                }
+                if let Some(toplevel) = self.toplevel_for(&window) {
+                    if let Some(keyboard) = self.seat.get_keyboard() {
+                        keyboard.set_focus(
+                            self,
+                            Some(toplevel.wl_surface().clone()),
+                            smithay::utils::SERIAL_COUNTER.next_serial(),
+                        );
+                        tracing::info!(window, "foco de teclado pedido pelo shell");
+                    }
+                }
+                self.send_snapshot();
+            }
+            Command::StartMove { window } => {
+                self.start_shell_drag(&window, fw_ipc::messages::GrabKind::Move, None);
+            }
+            Command::StartResize { window, edge } => {
+                self.start_shell_drag(&window, fw_ipc::messages::GrabKind::Resize, Some(edge));
+            }
+            Command::ShowMenu { window, at } => {
+                self.send_event(Event::WindowMenu {
+                    window,
+                    at: fw_ipc::messages::Point { x: at.x, y: at.y },
+                });
+            }
+            other => tracing::debug!(?other, "comando do shell sem efeito no compositor"),
+        }
+    }
+
     /// Protocolo de produção (fw-ipc v1). O legado de spike continua aceito
     /// para M0-06/M0-07 não regredirem.
     fn handle_shell_message(&mut self, message: ShellMessage) {
@@ -204,6 +293,7 @@ impl Compositor {
                 command: Command::Ack { serial },
                 ..
             } => self.geometry.acknowledge(serial),
+            ShellMessage::Command { command, .. } => self.handle_desktop_command(command),
             ShellMessage::Holes(holes) => {
                 self.shell_holes = holes
                     .regions
@@ -219,6 +309,127 @@ impl Compositor {
                     regions = self.shell_holes.len(),
                     "buracos do shell atualizados"
                 );
+            }
+            ShellMessage::Regions(message) => {
+                let mut ids = HashSet::new();
+                let regions = message
+                    .regions
+                    .into_iter()
+                    .filter(|region| {
+                        let rect = region.rect;
+                        let valid = !region.id.is_empty()
+                            && ids.insert(region.id.clone())
+                            && rect.x.is_finite()
+                            && rect.y.is_finite()
+                            && rect.width.is_finite()
+                            && rect.height.is_finite()
+                            && rect.width > 0.0
+                            && rect.height > 0.0
+                            && region.radius.is_finite()
+                            && (0.0..=256.0).contains(&region.radius);
+                        if !valid {
+                            tracing::warn!(id = region.id, "região inválida do shell rejeitada");
+                        }
+                        valid
+                    })
+                    .collect::<Vec<_>>();
+                self.shell_regions
+                    .insert(message.output_id.clone(), regions);
+                match message.work_area {
+                    Some(area)
+                        if area.x.is_finite()
+                            && area.y.is_finite()
+                            && area.width.is_finite()
+                            && area.height.is_finite()
+                            && area.width > 0.0
+                            && area.height > 0.0 =>
+                    {
+                        self.work_areas.insert(message.output_id.clone(), area);
+                    }
+                    Some(_) => tracing::warn!(
+                        output = message.output_id,
+                        "área útil inválida do shell rejeitada"
+                    ),
+                    None => {
+                        self.work_areas.remove(&message.output_id);
+                    }
+                }
+                tracing::debug!(
+                    output = message.output_id,
+                    work_area = ?self.work_areas.get(&message.output_id),
+                    "área útil do shell recebida"
+                );
+                let wanted = self
+                    .shell_regions
+                    .values()
+                    .flatten()
+                    .filter_map(|region| region.window.clone())
+                    .collect::<HashSet<_>>();
+                self.shell_region_window_geometries
+                    .retain(|window, _| wanted.contains(window));
+                // A base precisa ser a geometria que o React usou ao medir o
+                // DOM, não a posição atual no instante em que o IPC chegou.
+                // Durante um grab esses valores diferem; usar `current` aqui
+                // fazia uma moldura atrasada saltar de volta e piscar.
+                let published = self
+                    .shell_regions
+                    .values()
+                    .flatten()
+                    .filter(|region| {
+                        region.kind == fw_ipc::messages::ShellRegionKind::Frame
+                            && region.passthrough
+                            && region.window.is_some()
+                    })
+                    .map(|region| {
+                        (
+                            region.window.clone().unwrap_or_default(),
+                            GeometryRect {
+                                x: region.rect.x.round() as i32,
+                                y: region.rect.y.round() as i32,
+                                width: region.rect.width.round() as i32,
+                                height: region.rect.height.round() as i32,
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                for (id, geometry) in published {
+                    self.shell_region_window_geometries.insert(id, geometry);
+                }
+                // Compatibilidade com páginas antigas que ainda não publicam
+                // um Window.Surface mensurável: usa a geometria atual uma vez.
+                let current = self
+                    .space
+                    .elements()
+                    .filter_map(|window| {
+                        let toplevel = window.toplevel()?;
+                        let id = toplevel.wl_surface().id().to_string();
+                        if !wanted.contains(&id)
+                            || self.shell_region_window_geometries.contains_key(&id)
+                        {
+                            return None;
+                        }
+                        let geometry = self.space.element_geometry(window)?;
+                        Some((
+                            id,
+                            GeometryRect {
+                                x: geometry.loc.x,
+                                y: geometry.loc.y,
+                                width: geometry.size.w,
+                                height: geometry.size.h,
+                            },
+                        ))
+                    })
+                    .collect::<Vec<_>>();
+                for (id, geometry) in current {
+                    self.shell_region_window_geometries.insert(id, geometry);
+                }
+                let published = self.shell_regions.get(&message.output_id).cloned();
+                tracing::info!(
+                    output = message.output_id,
+                    regions = published.as_ref().map_or(0, Vec::len),
+                    "regiões do shell atualizadas"
+                );
+                tracing::debug!(?published, "detalhe das regiões do shell");
             }
             _ => tracing::debug!("mensagem de IPC sem efeito na geometria"),
         }
@@ -236,13 +447,17 @@ impl Compositor {
             return;
         }
         let ready = self.geometry.ready();
-        let had_ready = !ready.is_empty();
+        let applied = !ready.is_empty();
         for (serial, pending) in ready {
             self.geometry.pending.remove(&serial);
             let Some(window) = self
                 .space
                 .elements()
-                .find(|window| window_app_id(window).as_deref() == Some(&pending.window))
+                .find(|window| {
+                    window.toplevel().is_some_and(|toplevel| {
+                        toplevel.wl_surface().id().to_string() == pending.window
+                    }) || window_app_id(window).as_deref() == Some(&pending.window)
+                })
                 .cloned()
             else {
                 tracing::warn!(
@@ -252,6 +467,18 @@ impl Compositor {
                 );
                 continue;
             };
+            // Uma transação de geometria (por exemplo `WindowState.restore()`)
+            // também torna a janela visível novamente.
+            if let Some(toplevel) = window.toplevel() {
+                let id = toplevel.wl_surface().id().to_string();
+                self.minimize_pending = None;
+                if let Some(flags) = self.window_flags.get_mut(&id) {
+                    if flags.minimized {
+                        self.grab_release_pending = Some((id.clone(), Instant::now()));
+                    }
+                    flags.minimized = false;
+                }
+            }
             // Smithay interpreta a localização de `map_element` como a posição
             // da window geometry (área visível do SDK), não do buffer.
             self.space
@@ -280,8 +507,8 @@ impl Compositor {
                 "geometria aplicada no commit do shell"
             );
         }
-        if had_ready {
-            self.raise_shell();
+        if applied {
+            self.send_snapshot();
         }
         if self
             .geometry
@@ -321,13 +548,19 @@ impl Compositor {
         if self.ipc_clients.is_empty() {
             return;
         }
+        let output_id = self.primary_output_id();
         let windows: Vec<WindowSnapshot> = self
             .space
             .elements()
             .filter_map(|window| {
                 let toplevel = window.toplevel()?;
                 let surface = toplevel.wl_surface();
-                if self.shell_surface.as_ref() == Some(surface) {
+                // O shell é privilegiado e ocupa o output inteiro: nunca deve
+                // aparecer como janela na política (nem antes do app_id ser
+                // anunciado pelo cliente).
+                if self.shell_surface.as_ref() == Some(surface)
+                    || self.is_privileged_surface(surface)
+                {
                     return None;
                 }
                 let (app_id, title) = with_states(surface, |states| {
@@ -341,7 +574,34 @@ impl Compositor {
                     .surface_decorations
                     .get(&surface.id().to_string())
                     .copied();
-                let geometry = self.space.element_geometry(window)?;
+                let id = surface.id().to_string();
+                let actual = self.space.element_geometry(window)?;
+                // Durante maximize/restore o Space já tem a nova posição, mas
+                // o tamanho só muda no commit do cliente. Publicar a geometria
+                // transitória fazia o shell desenhar a moldura com tamanho
+                // errado até outro evento; publica a geometria alvo até lá.
+                let geometry = match self.window_geometry_targets.get(&id) {
+                    Some(target)
+                        if *target
+                            != GeometryRect {
+                                x: actual.loc.x,
+                                y: actual.loc.y,
+                                width: actual.size.w,
+                                height: actual.size.h,
+                            } =>
+                    {
+                        Rectangle::new(
+                            Point::from((target.x, target.y)),
+                            Size::from((target.width, target.height)),
+                        )
+                    }
+                    _ => actual,
+                };
+                // Toplevels criados para ativação (GTK) podem nunca comitar
+                // buffer: ficam com 0x0 e viravam um botão fantasma na barra.
+                if geometry.size.w == 0 || geometry.size.h == 0 {
+                    return None;
+                }
                 // `geometry` é o retângulo visível declarado pelo cliente;
                 // `bufferInsets` é a margem até a borda do buffer (sombra CSD).
                 // Smithay já devolve `geometry` recortada ao bbox.
@@ -378,7 +638,7 @@ impl Compositor {
                     parent_id: None,
                     modal: false,
                     workspace_id: "ws-1".into(),
-                    output_id: "output-0".into(),
+                    output_id: output_id.clone(),
                     geometry: fw_ipc::messages::Rect {
                         x: f64::from(geometry.loc.x),
                         y: f64::from(geometry.loc.y),
@@ -429,26 +689,10 @@ impl Compositor {
                 })
             })
             .collect();
-        let work_area = self
-            .space
-            .outputs()
-            .next()
-            .and_then(|output| output.current_mode())
-            .map(|mode| fw_ipc::messages::Rect {
-                x: 0.0,
-                y: 0.0,
-                width: f64::from(mode.size.w),
-                height: f64::from(mode.size.h),
-            })
-            .unwrap_or(fw_ipc::messages::Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 1280.0,
-                height: 800.0,
-            });
+        let work_area = self.work_area(&output_id);
         let snapshot = ShellMessage::Snapshot(Snapshot {
             version: IPC_VERSION,
-            output_id: "output-0".into(),
+            output_id,
             work_area,
             windows,
             workspaces: vec![],

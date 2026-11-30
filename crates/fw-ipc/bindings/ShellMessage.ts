@@ -3,6 +3,7 @@ import type { Command } from "./Command";
 import type { Event } from "./Event";
 import type { Holes } from "./Holes";
 import type { Patch } from "./Patch";
+import type { ShellRegions } from "./ShellRegions";
 import type { Snapshot } from "./Snapshot";
 
-export type ShellMessage = { "type": "snapshot" } & Snapshot | { "type": "patch" } & Patch | { "type": "command", id: number, command: Command, } | { "type": "event" } & Event | { "type": "holes" } & Holes | { "type": "ack", id: number, ok: boolean, error: string | null, };
+export type ShellMessage = { "type": "snapshot" } & Snapshot | { "type": "patch" } & Patch | { "type": "command", id: number, command: Command, } | { "type": "event" } & Event | { "type": "holes" } & Holes | { "type": "regions" } & ShellRegions | { "type": "ack", id: number, ok: boolean, error: string | null, };

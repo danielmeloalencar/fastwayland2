@@ -1,7 +1,11 @@
 use std::{collections::HashMap, error::Error, ffi::OsString, sync::Arc};
 
-use fw_ipc::GeometryRect;
+use fw_ipc::{
+    messages::{Rect, ShellRegion, ShellRegionKind},
+    GeometryRect,
+};
 use smithay::{
+    backend::renderer::element::memory::MemoryRenderBuffer,
     desktop::{PopupManager, Space, Window, WindowSurfaceType},
     input::{keyboard::XkbConfig, Seat, SeatState},
     reexports::{
@@ -34,6 +38,14 @@ use crate::{
     CalloopData,
 };
 
+/// Cópia da página WebKit feita no início de um grab, antes de o SDK esconder
+/// a moldura. O compositor move esta imagem sem depender de um novo commit.
+#[derive(Clone)]
+pub(crate) struct GrabShellSnapshot {
+    pub window: String,
+    pub buffer: MemoryRenderBuffer,
+}
+
 pub struct Compositor {
     pub start_time: std::time::Instant,
     pub socket_name: OsString,
@@ -43,8 +55,33 @@ pub struct Compositor {
     pub shell_surface: Option<WlSurface>,
     /// Último toplevel mapeado, usado apenas pela instrumentação do spike M0-09.
     pub spike_last_mapped: Option<WlSurface>,
-    /// Buracos declarados pelo shell via IPC; o ponteiro atravessa essas áreas.
+    /// Buracos legados dos spikes M0-06/M0-07.
     pub shell_holes: Vec<GeometryRect>,
+    /// Regiões tipadas da ADR-007, indexadas pelo nome do output.
+    pub shell_regions: HashMap<String, Vec<fw_ipc::messages::ShellRegion>>,
+    /// Regiões correspondentes ao último buffer WebKit commitado. O destino
+    /// usa `shell_regions`; a origem do crop só avança aqui, no commit.
+    pub shell_committed_regions: HashMap<String, Vec<fw_ipc::messages::ShellRegion>>,
+    /// Área útil por output, publicada pela política do desktop via `Regions`.
+    pub work_areas: HashMap<String, Rect>,
+    pub shell_region_ids: HashMap<String, smithay::backend::renderer::element::Id>,
+    /// Geometria do cliente no instante em que cada região DOM foi publicada.
+    /// A diferença para a posição atual move a moldura junto durante um grab.
+    pub shell_region_window_geometries: HashMap<String, GeometryRect>,
+    /// Janela cuja moldura precisa ser copiada no próximo quadro. O sinalizador
+    /// distingue um grab (evento `grab`/`snapshot`) de um minimize (`frameCaptured`).
+    pub grab_capture_pending: Option<(String, bool)>,
+    /// Pixels da página no instante em que o grab começou.
+    pub grab_shell_snapshot: Option<GrabShellSnapshot>,
+    /// Fim do grab aguardando o commit que torna a moldura do DOM visível.
+    pub grab_release_pending: Option<(String, std::time::Instant)>,
+    /// Minimize aguardando o commit em que o DOM já escondeu a moldura.
+    pub minimize_pending: Option<(String, std::time::Instant)>,
+    /// Geometria alvo publicada no snapshot enquanto o cliente ainda não
+    /// comita o novo tamanho (maximize/restore movem a janela no Space antes
+    /// do commit do buffer). Sem isso o shell recebe posição nova com tamanho
+    /// antigo e a moldura fica com tamanho errado até outro evento.
+    pub window_geometry_targets: HashMap<String, GeometryRect>,
     pub decoration_policy: DecorationPolicy,
     /// Conexões IPC ativas para envio de snapshot/patch ao host.
     pub ipc_clients: Vec<Arc<fw_ipc::Seqpacket>>,
@@ -124,6 +161,16 @@ impl Compositor {
             shell_surface: None,
             spike_last_mapped: None,
             shell_holes: Vec::new(),
+            shell_regions: HashMap::new(),
+            shell_committed_regions: HashMap::new(),
+            work_areas: HashMap::new(),
+            shell_region_ids: HashMap::new(),
+            shell_region_window_geometries: HashMap::new(),
+            grab_capture_pending: None,
+            grab_shell_snapshot: None,
+            grab_release_pending: None,
+            minimize_pending: None,
+            window_geometry_targets: HashMap::new(),
             decoration_policy: config.decorations,
             ipc_clients: Vec::new(),
             surface_decorations: HashMap::new(),
@@ -205,37 +252,250 @@ impl Compositor {
             .is_some_and(|state| state.privileged)
     }
 
-    pub fn raise_shell(&mut self) {
-        let Some(surface) = self.shell_surface.as_ref() else {
-            return;
-        };
-        let Some(window) = self
+    /// Devolve a superfície do shell junto com a ORIGEM dela no espaço, como
+    /// `smithay::input::pointer` espera: o `wl_pointer.motion` é calculado
+    /// internamente como `event.location - origem`. Devolver a coordenada
+    /// local do ponteiro aqui fazia o WebKit receber sempre (0,0), sem hover
+    /// nem clique na taskbar.
+    fn shell_focus(
+        &self,
+        output_loc: Point<i32, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let surface = self.shell_surface.clone()?;
+        let origin = self
             .space
             .elements()
             .find(|window| {
                 window
                     .toplevel()
-                    .is_some_and(|toplevel| toplevel.wl_surface() == surface)
+                    .is_some_and(|toplevel| toplevel.wl_surface() == &surface)
             })
-            .cloned()
-        else {
-            return;
+            .and_then(|window| {
+                let geometry = self.space.element_geometry(window)?;
+                Some(geometry.loc - window.geometry().loc)
+            })
+            .unwrap_or(output_loc);
+        Some((surface, origin.to_f64()))
+    }
+
+    /// Id do output usado no IPC. snapshots, janelas, eventos de grab e as
+    /// regiões publicadas pelo SDK precisam concordar: o React filtra janelas
+    /// por `window.outputId === output.id`.
+    pub(crate) fn primary_output_id(&self) -> String {
+        self.space
+            .outputs()
+            .next()
+            .map(|output| output.name())
+            .unwrap_or_else(|| "output-0".into())
+    }
+
+    /// Área livre do output: o retângulo publicado pelo SDK when disponível,
+    /// ou o modo inteiro antes da primeira publicação.
+    pub(crate) fn work_area(&self, output_name: &str) -> Rect {
+        self.work_areas
+            .get(output_name)
+            .copied()
+            .or_else(|| {
+                self.space
+                    .outputs()
+                    .find(|output| output.name() == output_name)
+                    .and_then(|output| output.current_mode())
+                    .map(|mode| {
+                        let size = mode.size.to_logical(1);
+                        Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: f64::from(size.w),
+                            height: f64::from(size.h),
+                        }
+                    })
+            })
+            .unwrap_or(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1280.0,
+                height: 800.0,
+            })
+    }
+
+    pub(crate) fn region_rect(&self, region: &ShellRegion, window: &Window) -> Rect {
+        let rect = region.rect;
+        let Some(toplevel) = window.toplevel() else {
+            return rect;
         };
-        self.space.map_element(window, (0, 0), false);
+        let id = toplevel.wl_surface().id().to_string();
+        let Some(current) = self.space.element_geometry(window) else {
+            return rect;
+        };
+        let current = GeometryRect {
+            x: current.loc.x,
+            y: current.loc.y,
+            width: current.size.w,
+            height: current.size.h,
+        };
+        // Molduras (frame e o buraco passthrough da superfície) são ancoradas
+        // na geometria real da janela neste quadro: o retângulo publicado só
+        // define o respiro (frame − surface). Publicações intermediárias com
+        // posição nova e tamanho antigo (restore de maximize) não deslocam a
+        // decoração.
+        if region.kind == ShellRegionKind::Frame && region.window.is_some() {
+            let surface = self
+                .shell_regions
+                .get(&self.primary_output_id())
+                .and_then(|regions| {
+                    regions.iter().find(|candidate| {
+                        candidate.kind == ShellRegionKind::Frame
+                            && candidate.window.as_deref() == Some(id.as_str())
+                            && candidate.passthrough
+                    })
+                })
+                .map(|candidate| candidate.rect);
+            if let Some(surface) = surface {
+                return anchor_frame_to_window(rect, surface, current);
+            }
+        }
+        let Some(base) = self.shell_region_window_geometries.get(&id).copied() else {
+            return rect;
+        };
+        move_region_with_window(rect, base, current)
+    }
+
+    /// Espessura da decoração medida pelo DOM: (esquerda, topo, direita, base).
+    /// O snapshot continua descrevendo a área do cliente; maximize desconta
+    /// essas margens para que Frame + cliente caibam exatamente na work area.
+    pub(crate) fn shell_decoration_insets(&self, window_id: &str) -> (f64, f64, f64, f64) {
+        let output_id = self.primary_output_id();
+        let Some(regions) = self.shell_regions.get(&output_id) else {
+            return (0.0, 0.0, 0.0, 0.0);
+        };
+        let frame = regions.iter().find(|region| {
+            region.kind == ShellRegionKind::Frame
+                && region.window.as_deref() == Some(window_id)
+                && !region.passthrough
+        });
+        let surface = regions.iter().find(|region| {
+            region.kind == ShellRegionKind::Frame
+                && region.window.as_deref() == Some(window_id)
+                && region.passthrough
+        });
+        let (Some(frame), Some(surface)) = (frame, surface) else {
+            return (0.0, 0.0, 0.0, 0.0);
+        };
+        let frame = frame.rect;
+        let surface = surface.rect;
+        (
+            (surface.x - frame.x).max(0.0),
+            (surface.y - frame.y).max(0.0),
+            (frame.x + frame.width - surface.x - surface.width).max(0.0),
+            (frame.y + frame.height - surface.y - surface.height).max(0.0),
+        )
     }
 
     pub fn surface_under(
         &self,
         position: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let typed = self.space.output_under(position).next().and_then(|output| {
+            let output_loc = self.space.output_geometry(output)?.loc;
+            let regions = self.shell_regions.get(&output.name())?;
+            Some((output_loc, regions))
+        });
+
+        if let Some((output_loc, regions)) = typed {
+            let local = position - output_loc.to_f64();
+            for region in regions.iter().rev().filter(|region| {
+                region.kind == ShellRegionKind::Overlay && rect_contains(region.rect, local)
+            }) {
+                if !region.passthrough {
+                    return self.shell_focus(output_loc);
+                }
+            }
+
+            // As molduras são desenhadas acima dos clientes (ADR-007), então
+            // o hit-test delas precisa ser global: um cliente maior que está
+            // mais alto no Space não pode roubar o clique do título visível.
+            for window in self.space.elements().rev() {
+                let Some(toplevel) = window.toplevel() else {
+                    continue;
+                };
+                if self.shell_surface.as_ref() == Some(toplevel.wl_surface())
+                    || self.is_privileged_surface(toplevel.wl_surface())
+                {
+                    continue;
+                }
+                let id = toplevel.wl_surface().id().to_string();
+                if self
+                    .window_flags
+                    .get(&id)
+                    .is_some_and(|flags| flags.minimized)
+                {
+                    continue;
+                }
+                for region in regions.iter().rev().filter(|region| {
+                    region.kind == ShellRegionKind::Frame
+                        && region.window.as_deref() == Some(id.as_str())
+                        && !region.passthrough
+                }) {
+                    let frame = self.region_rect(region, window);
+                    if !rect_contains(frame, local) {
+                        continue;
+                    }
+                    let in_client_hole = regions.iter().any(|hole| {
+                        hole.kind == ShellRegionKind::Frame
+                            && hole.window.as_deref() == Some(id.as_str())
+                            && hole.passthrough
+                            && rect_contains(self.region_rect(hole, window), local)
+                    });
+                    if !in_client_hole {
+                        return self.shell_focus(output_loc);
+                    }
+                }
+            }
+
+            for window in self.space.elements().rev() {
+                let Some(toplevel) = window.toplevel() else {
+                    continue;
+                };
+                if self.shell_surface.as_ref() == Some(toplevel.wl_surface())
+                    || self.is_privileged_surface(toplevel.wl_surface())
+                {
+                    continue;
+                }
+                if self
+                    .window_flags
+                    .get(&toplevel.wl_surface().id().to_string())
+                    .is_some_and(|flags| flags.minimized)
+                {
+                    continue;
+                }
+                let Some(geometry) = self.space.element_geometry(window) else {
+                    continue;
+                };
+                let buffer_loc = geometry.loc - window.geometry().loc;
+                if let Some((surface, point)) =
+                    window.surface_under(position - buffer_loc.to_f64(), WindowSurfaceType::ALL)
+                {
+                    return Some((surface, (point + buffer_loc).to_f64()));
+                }
+            }
+
+            if regions.iter().rev().any(|region| {
+                region.kind == ShellRegionKind::Background
+                    && !region.passthrough
+                    && rect_contains(region.rect, local)
+            }) {
+                return self.shell_focus(output_loc);
+            }
+            return None;
+        }
+
+        // Compatibilidade exclusiva com os spikes baseados em holes.
         let in_hole = self.shell_holes.iter().any(|hole| {
             position.x >= f64::from(hole.x)
                 && position.x < f64::from(hole.x + hole.width)
                 && position.y >= f64::from(hole.y)
                 && position.y < f64::from(hole.y + hole.height)
         });
-        // Dentro de um buraco o ponteiro atravessa o plano do shell e chega
-        // ao cliente logo abaixo (ADR-004).
         for window in self.space.elements().rev() {
             let Some(toplevel) = window.toplevel() else {
                 continue;
@@ -253,10 +513,6 @@ impl Compositor {
             {
                 continue;
             }
-            // `surface_under` espera um ponto relativo à origem do buffer.
-            // `element_geometry` já inclui o deslocamento de
-            // `xdg_surface.set_window_geometry`, então subtraímos esse offset
-            // para não deslocar o hit-test das margens CSD (ADR-005 §4).
             let buffer_loc = geometry.loc - window.geometry().loc;
             if let Some((surface, point)) =
                 window.surface_under(position - buffer_loc.to_f64(), WindowSurfaceType::ALL)
@@ -265,6 +521,33 @@ impl Compositor {
             }
         }
         None
+    }
+}
+
+fn rect_contains(rect: Rect, point: Point<f64, Logical>) -> bool {
+    point.x >= rect.x
+        && point.x < rect.x + rect.width
+        && point.y >= rect.y
+        && point.y < rect.y + rect.height
+}
+
+/// Desloca uma região publicada pelo DOM pela diferença entre a geometria
+/// atual do cliente e a geometria-base capturada na publicação (ADR-007 §5).
+fn move_region_with_window(mut rect: Rect, base: GeometryRect, current: GeometryRect) -> Rect {
+    rect.x += f64::from(current.x - base.x);
+    rect.y += f64::from(current.y - base.y);
+    rect
+}
+
+/// Posiciona a moldura publicada para que o buraco da superfície caia
+/// exatamente sobre a geometria atual da janela, no mesmo quadro. O respiro
+/// (surface − frame) vem da publicação; a posição, sempre do cliente real.
+fn anchor_frame_to_window(frame: Rect, surface: Rect, current: GeometryRect) -> Rect {
+    Rect {
+        x: f64::from(current.x) - (surface.x - frame.x),
+        y: f64::from(current.y) - (surface.y - frame.y),
+        width: frame.width,
+        height: frame.height,
     }
 }
 
@@ -287,4 +570,126 @@ impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
 
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{anchor_frame_to_window, move_region_with_window, rect_contains};
+    use fw_ipc::{messages::Rect, GeometryRect};
+    use smithay::utils::{Logical, Point};
+
+    #[test]
+    fn frame_is_anchored_to_the_live_window_geometry_not_the_published_one() {
+        // Frame publicado com a geometria antiga (maximizada): o buraco da
+        // superfície fica 32px abaixo do frame (titlebar).
+        let frame = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1280.0,
+            height: 752.0,
+        };
+        let surface = Rect {
+            x: 0.0,
+            y: 32.0,
+            width: 1280.0,
+            height: 720.0,
+        };
+        // Janela restaurada: posição nova, tamanho novo — no mesmo quadro.
+        let restored = GeometryRect {
+            x: 344,
+            y: 128,
+            width: 696,
+            height: 494,
+        };
+        let dest = anchor_frame_to_window(frame, surface, restored);
+        assert_eq!(
+            dest,
+            Rect {
+                x: 344.0,
+                y: 96.0,
+                width: 1280.0,
+                height: 752.0
+            }
+        );
+    }
+
+    #[test]
+    fn surface_hole_lands_exactly_on_the_live_window_geometry() {
+        let surface = Rect {
+            x: 303.0,
+            y: 119.0,
+            width: 696.0,
+            height: 494.0,
+        };
+        let current = GeometryRect {
+            x: 219,
+            y: 121,
+            width: 696,
+            height: 494,
+        };
+        // A própria região passthrough tem respiro zero: vira a geometria real.
+        let dest = anchor_frame_to_window(surface, surface, current);
+        assert_eq!(
+            dest,
+            Rect {
+                x: 219.0,
+                y: 121.0,
+                width: 696.0,
+                height: 494.0
+            }
+        );
+    }
+
+    #[test]
+    fn frame_region_follows_the_client_between_repaints() {
+        let region = Rect {
+            x: 12.5,
+            y: 30.0,
+            width: 8.0,
+            height: 4.0,
+        };
+        let base = GeometryRect {
+            x: 10,
+            y: 20,
+            width: 400,
+            height: 300,
+        };
+        let moved = GeometryRect {
+            x: 35,
+            y: 5,
+            width: 400,
+            height: 300,
+        };
+        assert_eq!(
+            move_region_with_window(region, base, moved),
+            Rect {
+                x: 37.5,
+                y: 15.0,
+                width: 8.0,
+                height: 4.0
+            }
+        );
+    }
+
+    #[test]
+    fn rect_contains_uses_half_open_intervals() {
+        let rect = Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 30.0,
+            height: 40.0,
+        };
+        assert!(rect_contains(
+            rect,
+            Point::<f64, Logical>::from((10.0, 20.0))
+        ));
+        assert!(!rect_contains(
+            rect,
+            Point::<f64, Logical>::from((40.0, 20.0))
+        ));
+        assert!(!rect_contains(
+            rect,
+            Point::<f64, Logical>::from((10.0, 60.0))
+        ));
+    }
 }

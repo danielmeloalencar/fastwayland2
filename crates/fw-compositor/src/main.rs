@@ -5,6 +5,7 @@ mod geometry;
 mod grab;
 mod handlers;
 mod input;
+mod scene;
 mod shell;
 mod spike;
 mod state;

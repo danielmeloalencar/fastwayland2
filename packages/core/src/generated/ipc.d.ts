@@ -40,12 +40,35 @@ export type GrabKind = "move" | "resize";
  * O JS usa `start` para preparar snap/preview, `move` durante o arrasto e
  * `end` (ou `cancelled`) para decidir o encaixe final.
  */
-export type GrabPhase = "start" | "move" | "end";
+export type GrabPhase = "start" | "snapshot" | "move" | "end";
 
 export type WindowRequest = { "kind": "minimize" } | { "kind": "maximize" } | { "kind": "unmaximize" } | { "kind": "fullscreen" } | { "kind": "unfullscreen" } | { "kind": "move" } | { "kind": "resize" } | { "kind": "activate" };
 
-export type Event = { "event": "grab", window: string, kind: GrabKind, edge: Edge | null, pointer: Point, output_id: string, cancelled: boolean, phase: GrabPhase, } | { "event": "windowMenu", window: string, at: Point, } | { "event": "windowRequest", window: string, request: WindowRequest, } | { "event": "keybind", combo: string, n: number | null, } | { "event": "hotplug", output: string, connected: boolean, };
+export type Event = { "event": "grab", window: string, kind: GrabKind, edge: Edge | null, pointer: Point, output_id: string, cancelled: boolean, phase: GrabPhase, } | { "event": "frameCaptured", window: string, } | { "event": "windowMenu", window: string, at: Point, } | { "event": "windowRequest", window: string, request: WindowRequest, } | { "event": "keybind", combo: string, n: number | null, } | { "event": "hotplug", output: string, connected: boolean, };
 
 export type Holes = { output_id: string, regions: Array<Rect>, mirror: Array<Rect>, };
 
-export type ShellMessage = { "type": "snapshot" } & Snapshot | { "type": "patch" } & Patch | { "type": "command", id: number, command: Command, } | { "type": "event" } & Event | { "type": "holes" } & Holes | { "type": "ack", id: number, ok: boolean, error: string | null, };
+export type ShellRegionKind = "background" | "frame" | "overlay";
+
+/**
+ * Recorte estável da página WebKit, em coordenadas locais do output.
+ */
+export type ShellRegion = { id: string, kind: ShellRegionKind, rect: Rect, window?: string | null, passthrough: boolean,
+/**
+ * Captura input sem pintar o retângulo no plano superior. Usado pelo
+ * backdrop fullscreen de um Overlay; os cartões têm regiões próprias.
+ */
+hit_only: boolean,
+/**
+ * Raio lógico dos cantos externos de uma moldura. O compositor aplica o
+ * mesmo contorno aos cantos do cliente que tocam a borda externa.
+ */
+radius: number, };
+
+export type ShellRegions = { output_id: string, regions: Array<ShellRegion>,
+/**
+ * Área útil calculada pela política do desktop (ex.: taskbar reserva 48px).
+ */
+work_area?: Rect | null, };
+
+export type ShellMessage = { "type": "snapshot" } & Snapshot | { "type": "patch" } & Patch | { "type": "command", id: number, command: Command, } | { "type": "event" } & Event | { "type": "holes" } & Holes | { "type": "regions" } & ShellRegions | { "type": "ack", id: number, ok: boolean, error: string | null, };

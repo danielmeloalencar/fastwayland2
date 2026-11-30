@@ -1,11 +1,12 @@
 use std::sync::OnceLock;
 
+use fw_ipc::GeometryRect;
 use smithay::{
     backend::renderer::utils::on_commit_buffer_handler,
     delegate_compositor, delegate_shm,
     reexports::wayland_server::{
         protocol::{wl_buffer, wl_surface::WlSurface},
-        Client,
+        Client, Resource,
     },
     wayland::{
         buffer::BufferHandler,
@@ -43,13 +44,57 @@ impl CompositorHandler for Compositor {
             root = parent;
         }
         self.apply_geometry_transactions(&root);
+        if self.shell_surface.as_ref() == Some(&root) {
+            // O IPC de regiões chega antes do pixels do DOM. Só agora a origem
+            // dos crops pode avançar; durante o intervalo o compositor continua
+            // usando o buffer anterior e relocando somente o destino.
+            self.shell_committed_regions.clone_from(&self.shell_regions);
+            // O DOM já recebeu o `end` e voltou a mostrar a moldura. Só agora
+            // que o pixels correspondentes foram commitados é seguro soltar a
+            // cópia usada durante o grab; fazer isso no `end` causa a piscada.
+            if let Some((window_id, ended_at)) = self.grab_release_pending.clone() {
+                if ended_at.elapsed() >= std::time::Duration::from_millis(16) {
+                    if self
+                        .grab_shell_snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| snapshot.window == window_id)
+                    {
+                        self.grab_shell_snapshot = None;
+                    }
+                    self.grab_release_pending = None;
+                }
+            }
+        }
         if !is_sync_subsurface(surface) {
             if let Some(window) = self.space.elements().find(|window| {
                 window
                     .toplevel()
                     .is_some_and(|toplevel| toplevel.wl_surface() == &root)
             }) {
+                let before = window.geometry();
                 window.on_commit();
+                // O tamanho real só aparece no commit (foot é o exemplo:
+                // configura 0x0 e depois comita 696x494). Sem isso a janela
+                // nunca entra na lista do shell.
+                if window.geometry() != before {
+                    // Quando o cliente alcança a geometria alvo de um
+                    // maximize/restore, o override do snapshot é descartado.
+                    let root_id = root.id().to_string();
+                    if let Some(target) = self.window_geometry_targets.get(&root_id).copied() {
+                        if let Some(geo) = self.space.element_geometry(window) {
+                            let actual = GeometryRect {
+                                x: geo.loc.x,
+                                y: geo.loc.y,
+                                width: geo.size.w,
+                                height: geo.size.h,
+                            };
+                            if actual == target {
+                                self.window_geometry_targets.remove(&root_id);
+                            }
+                        }
+                    }
+                    self.send_snapshot();
+                }
             }
         }
         xdg_shell::handle_commit(&mut self.popups, &self.space, surface);

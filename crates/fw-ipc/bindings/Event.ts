@@ -5,4 +5,4 @@ import type { GrabPhase } from "./GrabPhase";
 import type { Point } from "./Point";
 import type { WindowRequest } from "./WindowRequest";
 
-export type Event = { "event": "grab", window: string, kind: GrabKind, edge: Edge | null, pointer: Point, output_id: string, cancelled: boolean, phase: GrabPhase, } | { "event": "windowMenu", window: string, at: Point, } | { "event": "windowRequest", window: string, request: WindowRequest, } | { "event": "keybind", combo: string, n: number | null, } | { "event": "hotplug", output: string, connected: boolean, };
+export type Event = { "event": "grab", window: string, kind: GrabKind, edge: Edge | null, pointer: Point, output_id: string, cancelled: boolean, phase: GrabPhase, } | { "event": "frameCaptured", window: string, } | { "event": "windowMenu", window: string, at: Point, } | { "event": "windowRequest", window: string, request: WindowRequest, } | { "event": "keybind", combo: string, n: number | null, } | { "event": "hotplug", output: string, connected: boolean, };

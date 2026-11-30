@@ -2,14 +2,14 @@ mod drag;
 mod scene;
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     error::Error,
     fs,
     path::{Path, PathBuf},
     process,
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use fw_ipc::{GeometryRect, Seqpacket, ShellCommand};
@@ -263,6 +263,47 @@ fn build_window(
     // o socket é não bloqueante, então uma checagem periódica basta.
     let snapshot_stream = ipc.clone();
     let content_manager = UserContentManager::new();
+    if std::env::var_os("FW_SHELL_DEBUG_DOM").is_some() {
+        // Diagnóstico opcional: o título é observado por `connect_title_notify`
+        // e prova que o evento chegou ao DOM (inclusive o alvo/classe), sem
+        // tocar no bundle nem no código do exemplo.
+        let script = webkit6::UserScript::new(
+            r#"
+            ['pointerdown','click'].forEach(function (type) {
+              document.addEventListener(type, function (event) {
+                var el = event.target;
+                document.title = 'fw-dom ' + type + ' ' + (el && el.tagName) + ' ' +
+                  String((el && el.className) || '') + ' ' +
+                  Math.round(event.clientX) + ',' + Math.round(event.clientY);
+              }, true);
+            });
+            "#,
+            webkit6::UserContentInjectedFrames::AllFrames,
+            webkit6::UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        );
+        content_manager.add_script(&script);
+    }
+    if std::env::var_os("FW_SHELL_DEBUG_PREVIEW_BG").is_some() {
+        // Diagnóstico visual: injeta uma cor opaca no cartão do preview sem
+        // alterar o bundle nem o exemplo.
+        let script = webkit6::UserScript::new(
+            r#"
+            function paintPreviewBg() {
+              document.querySelectorAll('.peek-preview').forEach(function (el) {
+                el.style.background = 'orange';
+              });
+            }
+            setInterval(paintPreviewBg, 100);
+            "#,
+            webkit6::UserContentInjectedFrames::AllFrames,
+            webkit6::UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        );
+        content_manager.add_script(&script);
+    }
     if !content_manager.register_script_message_handler("fwIpc", None) {
         tracing::error!("não foi possível registrar o canal JS do shell");
     }
@@ -323,8 +364,9 @@ fn build_window(
             message,
             fw_ipc::messages::ShellMessage::Command { .. }
                 | fw_ipc::messages::ShellMessage::Holes(_)
+                | fw_ipc::messages::ShellMessage::Regions(_)
         ) {
-            tracing::warn!("ponte fw: apenas comandos e buracos são aceitos do JS");
+            tracing::warn!("ponte fw: apenas comandos e regiões são aceitos do JS");
             return;
         }
         let packet = match fw_ipc::messages::encode(&message) {
@@ -346,29 +388,103 @@ fn build_window(
     let web_view = WebView::builder()
         .user_content_manager(&content_manager)
         .build();
+    // Instrumentação leve do caminho do ponteiro: em `RUST_LOG=debug` prova se
+    // o GDK/WebKit recebeu o evento antes de culparmos o DOM ou o compositor.
+    let motion = gtk::EventControllerMotion::new();
+    motion.connect_enter(|_, x, y| tracing::debug!(x, y, "ponteiro entrou no webview"));
+    let last_motion = Rc::new(Cell::new(
+        Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap_or_else(Instant::now),
+    ));
+    let motion_log = Rc::clone(&last_motion);
+    motion.connect_motion(move |_, x, y| {
+        if motion_log.get().elapsed() >= Duration::from_millis(250) {
+            motion_log.set(Instant::now());
+            tracing::debug!(x, y, "ponteiro moveu no webview");
+        }
+    });
+    web_view.add_controller(motion);
+    let click = gtk::GestureClick::new();
+    click.connect_pressed(|_, button, x, y| {
+        tracing::debug!(button, x, y, "botão pressionado no webview");
+    });
+    web_view.add_controller(click);
     let bridge_view = web_view.clone();
     if let Some(stream) = snapshot_stream {
+        let last_snapshot_log = Rc::new(RefCell::new(
+            Instant::now()
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or_else(Instant::now),
+        ));
         glib::timeout_add_local(Duration::from_millis(50), move || {
-            match stream.recv() {
-                Ok(Some(packet)) => {
-                    let json = String::from_utf8_lossy(&packet).into_owned();
-                    let script =
-                        format!("if (window.fw && window.fw.receive) window.fw.receive({json});");
-                    bridge_view.evaluate_javascript(
-                        &script,
-                        None,
-                        None,
-                        gio::Cancellable::NONE,
-                        |result| {
-                            if let Err(error) = result {
-                                tracing::warn!(%error, "falha ao entregar snapshot ao JS");
+            // Um único recv por tick não acompanha o fluxo de eventos de um
+            // grab: o socket enche e o compositor passa a descartar snapshots
+            // com EAGAIN. Drena todos os pacotes disponíveis, preservando a
+            // ordem, com um limite para não tomar o main loop inteiro.
+            for _ in 0..256 {
+                match stream.recv() {
+                    Ok(Some(packet)) => {
+                        let log_snapshot = {
+                            let mut last = last_snapshot_log.borrow_mut();
+                            if last.elapsed() >= Duration::from_secs(1) {
+                                *last = Instant::now();
+                                true
+                            } else {
+                                false
                             }
-                        },
-                    );
+                        };
+                        if log_snapshot {
+                            match fw_ipc::messages::decode(&packet) {
+                                Ok(fw_ipc::messages::ShellMessage::Snapshot(snapshot)) => {
+                                    let summary: Vec<_> = snapshot
+                                        .windows
+                                        .iter()
+                                        .map(|window| {
+                                            (
+                                                window.app_id.as_str(),
+                                                window.decorations,
+                                                window.geometry,
+                                            )
+                                        })
+                                        .collect();
+                                    tracing::debug!(
+                                        windows = ?summary,
+                                        "snapshot entregue ao JS"
+                                    );
+                                }
+                                Ok(_) => {}
+                                Err(error) => {
+                                    tracing::warn!(%error, "pacote IPC inválido do compositor")
+                                }
+                            }
+                        }
+                        let json = String::from_utf8_lossy(&packet).into_owned();
+                        let script = format!(
+                            "if (window.fw && window.fw.receive) window.fw.receive({json});"
+                        );
+                        bridge_view.evaluate_javascript(
+                            &script,
+                            None,
+                            None,
+                            gio::Cancellable::NONE,
+                            |result| {
+                                if let Err(error) = result {
+                                    tracing::warn!(%error, "falha ao entregar snapshot ao JS");
+                                }
+                            },
+                        );
+                    }
+                    Ok(None) => {
+                        tracing::info!("IPC de snapshot encerrado pelo compositor");
+                        break;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(error) => {
+                        tracing::warn!(%error, "falha ao ler snapshot do compositor");
+                        break;
+                    }
                 }
-                Ok(None) => tracing::info!("IPC de snapshot encerrado pelo compositor"),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(error) => tracing::warn!(%error, "falha ao ler snapshot do compositor"),
             }
             glib::ControlFlow::Continue
         });
@@ -416,7 +532,7 @@ fn build_window(
     window.connect_map(move |window| watch_input_region(window, map_content.clone()));
     let fullscreen_content = content.clone();
     window.connect_fullscreened_notify(move |window| {
-        update_input_region(window, &fullscreen_content);
+        update_input_region_from_window(window, &fullscreen_content);
     });
     web_view.connect_title_notify(move |view| {
         let Some(title) = view.title() else {
@@ -455,30 +571,57 @@ fn build_window(
 }
 
 fn watch_input_region(window: &ApplicationWindow, content: ShellContent) {
-    update_input_region(window, &content);
-    let Some(surface) = window.surface() else {
-        return;
-    };
+    // Em GTK4 a GdkSurface ainda não existe no sinal `map` (observado no
+    // ensaio: "janela mapeada sem GdkSurface"). Sem a região definida, o
+    // compositor entrega o ponteiro à surface, mas o WebKit não recebe clique
+    // nem hover. Tentamos até a surface aparecer e só então ligamos os
+    // observadores de tamanho.
     let weak_window = window.downgrade();
-    let height_content = content.clone();
-    surface.connect_height_notify(move |_| {
-        if let Some(window) = weak_window.upgrade() {
-            update_input_region(&window, &height_content);
-        }
-    });
-    let weak_window = window.downgrade();
-    surface.connect_width_notify(move |_| {
-        if let Some(window) = weak_window.upgrade() {
-            update_input_region(&window, &content);
-        }
+    let content = Rc::new(content);
+    let mut attempts = 0;
+    glib::timeout_add_local(Duration::from_millis(20), move || {
+        let Some(window) = weak_window.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let Some(surface) = window.surface() else {
+            attempts += 1;
+            if attempts == 1 || attempts % 25 == 0 {
+                tracing::debug!(attempts, "aguardando GdkSurface para a região de input");
+            }
+            if attempts >= 200 {
+                tracing::warn!(
+                    "GdkSurface não apareceu; região de input do shell não foi definida"
+                );
+                return glib::ControlFlow::Break;
+            }
+            return glib::ControlFlow::Continue;
+        };
+        update_input_region(&surface, &content);
+        let weak_window = window.downgrade();
+        let height_content = Rc::clone(&content);
+        surface.connect_height_notify(move |_| {
+            if let Some(window) = weak_window.upgrade() {
+                update_input_region_from_window(&window, &height_content);
+            }
+        });
+        let weak_window = window.downgrade();
+        let width_content = Rc::clone(&content);
+        surface.connect_width_notify(move |_| {
+            if let Some(window) = weak_window.upgrade() {
+                update_input_region_from_window(&window, &width_content);
+            }
+        });
+        glib::ControlFlow::Break
     });
 }
 
-fn update_input_region(window: &ApplicationWindow, content: &ShellContent) {
-    let Some(surface) = window.surface() else {
-        tracing::warn!("janela mapeada sem GdkSurface");
-        return;
-    };
+fn update_input_region_from_window(window: &ApplicationWindow, content: &ShellContent) {
+    if let Some(surface) = window.surface() {
+        update_input_region(&surface, content);
+    }
+}
+
+fn update_input_region(surface: &gdk::Surface, content: &ShellContent) {
     let width = surface.width().max(0);
     let height = surface.height().max(0);
     let rectangles = content.input_regions(width, height);

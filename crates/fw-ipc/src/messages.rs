@@ -252,6 +252,8 @@ pub enum GrabKind {
 pub enum GrabPhase {
     #[default]
     Start,
+    /// O compositor já copiou a moldura e o SDK pode escondê-la no DOM.
+    Snapshot,
     Move,
     End,
 }
@@ -284,6 +286,11 @@ pub enum Event {
         #[serde(default)]
         phase: GrabPhase,
     },
+    /// A moldura foi copiada; o SDK pode esconder a janela no DOM sem perder
+    /// a decoração durante minimize/restore.
+    FrameCaptured {
+        window: String,
+    },
     WindowMenu {
         window: String,
         at: Point,
@@ -310,6 +317,46 @@ pub struct Holes {
     pub mirror: Vec<Rect>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ShellRegionKind {
+    Background,
+    Frame,
+    Overlay,
+}
+
+/// Recorte estável da página WebKit, em coordenadas locais do output.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct ShellRegion {
+    pub id: String,
+    pub kind: ShellRegionKind,
+    pub rect: Rect,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+    #[serde(default)]
+    pub passthrough: bool,
+    /// Captura input sem pintar o retângulo no plano superior. Usado pelo
+    /// backdrop fullscreen de um Overlay; os cartões têm regiões próprias.
+    #[serde(default)]
+    pub hit_only: bool,
+    /// Raio lógico dos cantos externos de uma moldura. O compositor aplica o
+    /// mesmo contorno aos cantos do cliente que tocam a borda externa.
+    #[serde(default)]
+    pub radius: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct ShellRegions {
+    pub output_id: String,
+    pub regions: Vec<ShellRegion>,
+    /// Área útil calculada pela política do desktop (ex.: taskbar reserva 48px).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_area: Option<Rect>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 #[ts(export)]
@@ -323,6 +370,7 @@ pub enum ShellMessage {
     },
     Event(Event),
     Holes(Holes),
+    Regions(ShellRegions),
     Ack {
         #[ts(type = "number")]
         id: u64,
@@ -362,6 +410,9 @@ pub const TS_TYPES: &[fn() -> Result<String, ts_rs::ExportError>] = &[
     <WindowRequest as TS>::export_to_string,
     <Event as TS>::export_to_string,
     <Holes as TS>::export_to_string,
+    <ShellRegionKind as TS>::export_to_string,
+    <ShellRegion as TS>::export_to_string,
+    <ShellRegions as TS>::export_to_string,
     <ShellMessage as TS>::export_to_string,
 ];
 
@@ -447,6 +498,69 @@ mod tests {
             }],
             mirror: vec![],
         }));
+        roundtrip(&ShellMessage::Regions(ShellRegions {
+            output_id: "output-0".into(),
+            regions: vec![
+                ShellRegion {
+                    id: "background:output-0".into(),
+                    kind: ShellRegionKind::Background,
+                    rect: Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 1280.0,
+                        height: 800.0,
+                    },
+                    window: None,
+                    passthrough: false,
+                    hit_only: false,
+                    radius: 0.0,
+                },
+                ShellRegion {
+                    id: "surface:w1".into(),
+                    kind: ShellRegionKind::Frame,
+                    rect: Rect {
+                        x: 10.0,
+                        y: 48.0,
+                        width: 300.0,
+                        height: 172.0,
+                    },
+                    window: Some("w1".into()),
+                    passthrough: true,
+                    hit_only: false,
+                    radius: 0.0,
+                },
+            ],
+            work_area: Some(Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1280.0,
+                height: 752.0,
+            }),
+        }));
+    }
+
+    #[test]
+    fn shell_region_defaults_to_input() {
+        let decoded: ShellRegion = serde_json::from_value(serde_json::json!({
+            "id": "overlay:taskbar",
+            "kind": "overlay",
+            "rect": { "x": 0.0, "y": 752.0, "width": 1280.0, "height": 48.0 }
+        }))
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(decoded.window, None);
+        assert!(!decoded.passthrough);
+        assert!(!decoded.hit_only);
+        assert_eq!(decoded.radius, 0.0);
+    }
+
+    #[test]
+    fn shell_regions_work_area_defaults_to_none() {
+        let decoded: ShellRegions = serde_json::from_value(serde_json::json!({
+            "output_id": "winit",
+            "regions": []
+        }))
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(decoded.work_area, None);
     }
 
     #[test]
