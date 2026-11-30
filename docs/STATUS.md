@@ -1,6 +1,6 @@
 # STATUS (gerado por `python3 scripts/status.py` — não editar à mão)
 
-Atualizado: 2026-11-30  ·  Feito: 23/86
+Atualizado: 2026-11-30  ·  Feito: 23/87
 
 ## Próximas tarefas disponíveis (deps satisfeitas)
 - **M1-11** · **Gate G1** — esqueleto vertical no hardware real com matriz COMPAT nível 1 (abrir/fechar/mover/redimensionar) [C][S][E]
@@ -9,14 +9,14 @@ Atualizado: 2026-11-30  ·  Feito: 23/86
 - **M7-06** · CI: build, testes, lint, tipos gerados, conformance, empacotamento [C][S]
 
 ## Em andamento
-- nada
+- M1-14 · Registro de dívidas do SDK e hardening inerte pré-G1 [S] `~ @opencode 2026-11-30`
 
 ## Bloqueadas
 - nada
 
 ## Progresso por marco
 - M0: 11/11
-- M1: 12/13
+- M1: 12/14
 - M2: 0/13
 - M3: 0/9
 - M4: 0/10
