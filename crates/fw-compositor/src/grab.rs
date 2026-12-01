@@ -120,6 +120,10 @@ impl ClientDragGrab {
                 state.states.unset(xdg_toplevel::State::Resizing);
             });
             self.toplevel.send_pending_configure();
+            // O resize acabou: um ack tardio do shell não pode armar a captura
+            // do fundo limpo depois do `end`. O fundo já capturado permanece
+            // até o commit final (ver `grab_release_pending`).
+            data.resize_capture = None;
         }
         // Não chamar `seat.get_pointer()` aqui: o callback do grab já está
         // dentro do mutex do ponteiro e isso causaria deadlock (observado no
@@ -352,10 +356,13 @@ impl PointerGrab<Compositor> for ClientDragGrab {
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut Compositor) {
+    fn unset(&mut self, data: &mut Compositor) {
         // Chamado tanto no release normal (depois de `finish`) quanto quando o
         // grab é substituído. Não se deve restaurar a posição aqui: isso
         // desfaria o move/resize recém-aplicado.
         self.cancelled = true;
+        // Sem grab não há quem esconda a moldura: não deixar um handshake de
+        // resize pendente capturar um fundo que já não pertence a arrasto algum.
+        data.resize_capture = None;
     }
 }

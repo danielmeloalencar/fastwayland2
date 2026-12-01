@@ -233,6 +233,13 @@ pub enum Command {
         window: String,
         value: bool,
     },
+    /// Confirmação do shell de que a moldura já foi escondida no DOM após
+    /// `GrabPhase::Snapshot` num resize com decoração do servidor. O
+    /// compositor captura o fundo limpo no commit seguinte e responde com
+    /// `GrabPhase::Resume`.
+    GrabHidden {
+        window: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize, TS)]
@@ -254,6 +261,10 @@ pub enum GrabPhase {
     Start,
     /// O compositor já copiou a moldura e o SDK pode escondê-la no DOM.
     Snapshot,
+    /// O compositor já capturou o fundo limpo (página sem a moldura). Só no
+    /// resize: o SDK mostra a moldura de novo e o compositor volta a desenhá-la
+    /// ao vivo no commit seguinte.
+    Resume,
     Move,
     End,
 }

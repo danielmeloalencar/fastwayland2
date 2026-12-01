@@ -25,7 +25,7 @@ use smithay::{
     },
     output::Output,
     reexports::wayland_server::Resource,
-    utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::compositor::with_states,
 };
 
@@ -500,41 +500,6 @@ pub fn capture_grab_shell(state: &mut Compositor, renderer: &mut GlesRenderer, o
     let Some((window, from_grab)) = state.grab_capture_pending.take() else {
         return;
     };
-    let Some(surface) = state.shell_surface_for(&output.name()) else {
-        return;
-    };
-    let base = with_states(&surface, |states| {
-        WaylandSurfaceRenderElement::from_surface(
-            renderer,
-            &surface,
-            states,
-            Point::<f64, Physical>::from((0.0, 0.0)),
-            1.0,
-            Kind::Unspecified,
-        )
-    });
-    let Ok(Some(base)) = base else {
-        tracing::warn!("não foi possível copiar a moldura no início do grab");
-        return;
-    };
-    let WaylandSurfaceTexture::Texture(texture) = base.texture() else {
-        tracing::warn!("página do shell sem textura para copiar no grab");
-        return;
-    };
-    let size = texture.size();
-    let copied = renderer
-        .copy_texture(texture, Rectangle::from_size(size), Fourcc::Abgr8888)
-        .and_then(|mapping| {
-            let pixels = renderer.map_texture(&mapping)?;
-            Ok(MemoryRenderBuffer::from_slice(
-                pixels,
-                Fourcc::Abgr8888,
-                size,
-                1,
-                Transform::Normal,
-                None,
-            ))
-        });
     // Congela a origem do crop nos retângulos publicados AGORA: durante o
     // resize o committed_regions anda com a geometria alvo, mas a cópia só
     // tem pixels até este tamanho.
@@ -566,16 +531,48 @@ pub fn capture_grab_shell(state: &mut Compositor, renderer: &mut GlesRenderer, o
         })
         .map(|region| region.rect)
         .unwrap_or(frame_source);
+    let resize = state
+        .resize_capture
+        .as_ref()
+        .filter(|capture| {
+            capture.window == window
+                && capture.output == output.name()
+                && capture.stage == crate::state::ResizeCaptureStage::Snapshot
+        })
+        .map(|capture| capture.edge);
+    let copied = copy_shell_page(state, renderer, output);
     match copied {
-        Ok(buffer) => {
+        Ok(Some((buffer, pixels, size))) => {
+            let scale = output.current_scale().fractional_scale();
+            let samples = frame_samples(&pixels, size, frame_source, surface_source, scale);
             tracing::info!(?size, window = %window, "moldura copiada pelo compositor");
             state.grab_shell_snapshot = Some(crate::state::GrabShellSnapshot {
                 window: window.clone(),
                 buffer,
                 frame_source,
                 surface_source,
+                samples,
             });
-            if from_grab {
+            if let Some(edge) = resize {
+                // Resize com decoração do servidor: o SDK esconde a moldura e
+                // confirma com `Command::GrabHidden`; só então o compositor
+                // captura a página sem ela (fundo limpo das faixas expostas).
+                if let Some(capture) = state.resize_capture.as_mut() {
+                    capture.stage = crate::state::ResizeCaptureStage::WaitHidden;
+                    let output_name = capture.output.clone();
+                    capture.armed_commit =
+                        state.shell_commits.get(&output_name).copied().unwrap_or(0);
+                }
+                state.send_event(Event::Grab {
+                    window,
+                    kind: GrabKind::Resize,
+                    edge,
+                    pointer: WirePoint { x: 0.0, y: 0.0 },
+                    output_id: output.name(),
+                    cancelled: false,
+                    phase: GrabPhase::Snapshot,
+                });
+            } else if from_grab {
                 state.send_event(Event::Grab {
                     window,
                     kind: GrabKind::Move,
@@ -590,12 +587,280 @@ pub fn capture_grab_shell(state: &mut Compositor, renderer: &mut GlesRenderer, o
                 state.send_event(Event::FrameCaptured { window });
             }
         }
-        Err(error) => {
-            tracing::warn!(%error, "falha ao copiar a moldura; minimize segue sem cache");
-            if !from_grab {
+        Ok(None) => {
+            tracing::warn!("página do shell sem textura para copiar no grab");
+            if !resize_capture_failed(state, &window) && !from_grab {
                 state.minimize_pending = Some((window.clone(), std::time::Instant::now()));
                 state.send_event(Event::FrameCaptured { window });
             }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "falha ao copiar a moldura; minimize segue sem cache");
+            if !resize_capture_failed(state, &window) && !from_grab {
+                state.minimize_pending = Some((window.clone(), std::time::Instant::now()));
+                state.send_event(Event::FrameCaptured { window });
+            }
+        }
+    }
+}
+
+/// Sem a cópia da moldura não há como esconder o DOM sem sumir a decoração:
+/// um resize cai no caminho ao vivo em vez de prender o handshake.
+fn resize_capture_failed(state: &mut Compositor, window: &str) -> bool {
+    if state
+        .resize_capture
+        .as_ref()
+        .is_some_and(|capture| capture.window == window)
+    {
+        state.resize_capture = None;
+        tracing::warn!(window, "resize sem cópia da moldura; seguindo ao vivo");
+        true
+    } else {
+        false
+    }
+}
+
+/// Copia de uma página do shell: buffer pronto para desenhar, bytes crus para
+/// amostragem e tamanho físico da textura.
+type ShellPageCopy = (MemoryRenderBuffer, Vec<u8>, Size<i32, Buffer>);
+
+/// Copia a página do shell inteira (pixels físicos, `Abgr8888`). Devolve o
+/// buffer, os bytes crus para amostragem e o tamanho da textura.
+fn copy_shell_page(
+    state: &mut Compositor,
+    renderer: &mut GlesRenderer,
+    output: &Output,
+) -> Result<Option<ShellPageCopy>, Box<dyn Error>> {
+    let Some(surface) = state.shell_surface_for(&output.name()) else {
+        return Ok(None);
+    };
+    let base = with_states(&surface, |states| {
+        WaylandSurfaceRenderElement::from_surface(
+            renderer,
+            &surface,
+            states,
+            Point::<f64, Physical>::from((0.0, 0.0)),
+            1.0,
+            Kind::Unspecified,
+        )
+    })?;
+    let Some(base) = base else {
+        return Ok(None);
+    };
+    let WaylandSurfaceTexture::Texture(texture) = base.texture() else {
+        return Ok(None);
+    };
+    let size = texture.size();
+    let copied = renderer.copy_texture(texture, Rectangle::from_size(size), Fourcc::Abgr8888)?;
+    let pixels = renderer.map_texture(&copied)?.to_vec();
+    let buffer =
+        MemoryRenderBuffer::from_slice(&pixels, Fourcc::Abgr8888, size, 1, Transform::Normal, None);
+    Ok(Some((buffer, pixels, size)))
+}
+
+/// Amostras dentro da moldura pintada (fora do buraco da superfície). Elas
+/// reconhecem o commit em que o DOM escondeu a janela: nesse commit todos os
+/// pontos da moldura passam a mostrar o papel de parede.
+fn frame_samples(
+    pixels: &[u8],
+    size: Size<i32, Buffer>,
+    frame: Rect,
+    surface: Rect,
+    scale: f64,
+) -> Vec<crate::state::FrameSample> {
+    let frame_px: Rectangle<i32, Physical> = logical_rect(frame).to_physical_precise_round(scale);
+    let surface_px: Rectangle<i32, Physical> =
+        logical_rect(surface).to_physical_precise_round(scale);
+    let mut samples = Vec::new();
+    if frame_px.size.w <= 4 || frame_px.size.h <= 4 || size.w <= 0 || size.h <= 0 {
+        return samples;
+    }
+    let mut push = |x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= size.w || y >= size.h {
+            return;
+        }
+        if x >= surface_px.loc.x
+            && x < surface_px.loc.x + surface_px.size.w
+            && y >= surface_px.loc.y
+            && y < surface_px.loc.y + surface_px.size.h
+        {
+            return;
+        }
+        let offset = ((y as usize) * (size.w as usize) + x as usize) * 4;
+        if offset + 4 <= pixels.len() {
+            samples.push((
+                offset,
+                [
+                    pixels[offset],
+                    pixels[offset + 1],
+                    pixels[offset + 2],
+                    pixels[offset + 3],
+                ],
+            ));
+        }
+    };
+    let inset = 2;
+    let left = frame_px.loc.x + inset;
+    let right = frame_px.loc.x + frame_px.size.w - inset;
+    let top = frame_px.loc.y + inset;
+    let bottom = frame_px.loc.y + frame_px.size.h - inset;
+    // Faixa superior (titlebar na decoração padrão).
+    if surface_px.loc.y - top > 4 {
+        let y = (top + surface_px.loc.y) / 2;
+        for step in 1..=8 {
+            push(left + (right - left) * step / 9, y);
+        }
+    }
+    // Faixa inferior.
+    let hole_bottom = surface_px.loc.y + surface_px.size.h;
+    if bottom - hole_bottom > 4 {
+        let y = (hole_bottom + bottom) / 2;
+        for step in 1..=8 {
+            push(left + (right - left) * step / 9, y);
+        }
+    }
+    // Faixas laterais.
+    if surface_px.loc.x - left > 4 {
+        let x = (left + surface_px.loc.x) / 2;
+        for step in 1..=4 {
+            push(x, top + (bottom - top) * step / 5);
+        }
+    }
+    let hole_right = surface_px.loc.x + surface_px.size.w;
+    if right - hole_right > 4 {
+        let x = (hole_right + right) / 2;
+        for step in 1..=4 {
+            push(x, top + (bottom - top) * step / 5);
+        }
+    }
+    samples
+}
+
+fn samples_match(pixels: &[u8], samples: &[crate::state::FrameSample]) -> bool {
+    !samples.is_empty()
+        && samples
+            .iter()
+            .all(|(offset, pixel)| pixels.get(*offset..*offset + 4) == Some(pixel.as_slice()))
+}
+
+/// Handshake do resize SSD. Depois que o shell confirma a moldura escondida,
+/// copia a página sem ela e passa a usá-la como plano de fundo: as faixas que
+/// o encolhimento expõe mostram o papel de parede real, nunca os pixels da
+/// moldura/sombra do commit anterior. Com o fundo guardado, pede ao SDK para
+/// mostrar a moldura de novo; no commit seguinte o desenho volta ao vivo.
+pub fn capture_resize_background(
+    state: &mut Compositor,
+    renderer: &mut GlesRenderer,
+    output: &Output,
+) {
+    let output_name = output.name();
+    let Some(capture) = state.resize_capture.as_ref() else {
+        return;
+    };
+    if capture.output != output_name {
+        return;
+    }
+    let window = capture.window.clone();
+    let edge = capture.edge;
+    let stage = capture.stage;
+    let armed_commit = capture.armed_commit;
+    let started_at = capture.started_at;
+    let seq = state.shell_commits.get(&output_name).copied().unwrap_or(0);
+    match stage {
+        crate::state::ResizeCaptureStage::Snapshot
+        | crate::state::ResizeCaptureStage::WaitHidden => {}
+        crate::state::ResizeCaptureStage::WaitCommit => {
+            if seq <= armed_commit {
+                return;
+            }
+            // O commit posterior ao ack pode ainda ser um buffer já em
+            // trânsito com a moldura. As amostras distinguem: enquanto a
+            // moldura estiver nos pixels, espera o próximo commit. O limite de
+            // tempo evita deixar a janela escondida para sempre se a página
+            // nunca mudar (nesse caso o resize segue ao vivo).
+            let timed_out = started_at.elapsed() >= std::time::Duration::from_millis(250);
+            let mut captured = None;
+            let mut abort = false;
+            match copy_shell_page(state, renderer, output) {
+                Ok(Some((buffer, pixels, _size))) => {
+                    let still_framed = state
+                        .grab_shell_snapshot
+                        .as_ref()
+                        .is_some_and(|snapshot| samples_match(&pixels, &snapshot.samples));
+                    if still_framed && !timed_out {
+                        tracing::debug!(
+                            window = %window,
+                            "commit do resize ainda com a moldura; aguardando o próximo"
+                        );
+                    } else if still_framed {
+                        abort = true;
+                        tracing::warn!(
+                            window = %window,
+                            "fundo limpo do resize não apareceu; seguindo ao vivo"
+                        );
+                    } else {
+                        captured = Some(buffer);
+                    }
+                }
+                Ok(None) => {
+                    abort = timed_out;
+                    tracing::warn!("resize sem textura do shell para o fundo limpo");
+                }
+                Err(error) => {
+                    abort = timed_out;
+                    tracing::warn!(%error, "falha ao copiar o fundo limpo do resize");
+                }
+            }
+            if let Some(buffer) = captured {
+                state.resize_background = Some(crate::state::ResizeBackground {
+                    output: output_name.clone(),
+                    buffer,
+                });
+                if let Some(capture) = state.resize_capture.as_mut() {
+                    capture.stage = crate::state::ResizeCaptureStage::WaitResumeCommit;
+                    capture.armed_commit = seq;
+                }
+                state.send_event(Event::Grab {
+                    window,
+                    kind: GrabKind::Resize,
+                    edge,
+                    pointer: WirePoint { x: 0.0, y: 0.0 },
+                    output_id: output_name,
+                    cancelled: false,
+                    phase: GrabPhase::Resume,
+                });
+                tracing::info!("fundo limpo do resize capturado");
+            } else if abort {
+                if let Some(capture) = state.resize_capture.as_mut() {
+                    capture.stage = crate::state::ResizeCaptureStage::WaitResumeCommit;
+                    capture.armed_commit = seq;
+                }
+                state.send_event(Event::Grab {
+                    window,
+                    kind: GrabKind::Resize,
+                    edge,
+                    pointer: WirePoint { x: 0.0, y: 0.0 },
+                    output_id: output_name,
+                    cancelled: false,
+                    phase: GrabPhase::Resume,
+                });
+            } else if let Some(capture) = state.resize_capture.as_mut() {
+                capture.armed_commit = seq;
+            }
+        }
+        crate::state::ResizeCaptureStage::WaitResumeCommit => {
+            if seq <= armed_commit {
+                return;
+            }
+            if state
+                .grab_shell_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.window == window)
+            {
+                state.grab_shell_snapshot = None;
+            }
+            state.resize_capture = None;
+            tracing::info!("moldura do resize visível de novo; desenho ao vivo");
         }
     }
 }
@@ -611,9 +876,38 @@ fn grab_shell_region_element(
     destination: Rect,
     shell_round: Option<(f64, CornerMask)>,
 ) -> Result<Option<GrabShellElement>, Box<dyn Error>> {
-    let Some(snapshot) = state.grab_shell_snapshot.clone() else {
+    let Some(buffer) = state
+        .grab_shell_snapshot
+        .as_ref()
+        .map(|snapshot| snapshot.buffer.clone())
+    else {
         return Ok(None);
     };
+    memory_region_element(
+        state,
+        renderer,
+        output,
+        key,
+        &buffer,
+        source,
+        destination,
+        shell_round,
+    )
+}
+
+/// Recorta um buffer de memória (cópia congelada) para um retângulo lógico do
+/// output. Usado tanto pela moldura do grab quanto pelo fundo limpo do resize.
+#[allow(clippy::too_many_arguments)]
+fn memory_region_element(
+    state: &mut Compositor,
+    renderer: &mut GlesRenderer,
+    output: &Output,
+    key: &str,
+    buffer: &MemoryRenderBuffer,
+    source: Rect,
+    destination: Rect,
+    shell_round: Option<(f64, CornerMask)>,
+) -> Result<Option<GrabShellElement>, Box<dyn Error>> {
     let scale = Scale::from(output.current_scale().fractional_scale());
     let id = state
         .shell_region_ids
@@ -623,7 +917,7 @@ fn grab_shell_region_element(
     let base = MemoryRenderBufferRenderElement::from_buffer(
         renderer,
         Point::<f64, Physical>::from((0.0, 0.0)),
-        &snapshot.buffer,
+        buffer,
         None,
         None,
         None,
@@ -788,6 +1082,7 @@ pub fn build_elements_for_output(
     let scale = Scale::from(output.current_scale().fractional_scale());
     let output_name = output.name();
     capture_grab_shell(state, renderer, output);
+    capture_resize_background(state, renderer, output);
     apply_pending_minimize(state);
     let regions = state.shell_regions.get(&output_name).cloned();
     let committed_regions = state
@@ -1172,6 +1467,11 @@ pub fn build_elements_for_output(
         }
     }
 
+    let frozen_background = state
+        .resize_background
+        .as_ref()
+        .filter(|background| background.output == output_name)
+        .map(|background| background.buffer.clone());
     for region in regions.iter().rev() {
         if region.kind != ShellRegionKind::Background {
             continue;
@@ -1185,7 +1485,16 @@ pub fn build_elements_for_output(
         for (index, piece) in pieces.into_iter().enumerate() {
             let key = format!("{}:{}:{}", output_name, region.id, index);
             used_keys.insert(key.clone());
-            if let Some(element) =
+            if let Some(buffer) = frozen_background.as_ref() {
+                // Resize SSD: o commit do WebKit ainda pode conter a moldura e
+                // a sombra antigas. O fundo limpo (página sem a janela) mostra
+                // o papel de parede real nas faixas expostas pelo encolhimento.
+                if let Some(element) = memory_region_element(
+                    state, renderer, output, &key, buffer, piece, piece, None,
+                )? {
+                    elements.push(FwRenderElement::GrabShell(element));
+                }
+            } else if let Some(element) =
                 shell_region_element(state, renderer, output, &key, piece, piece, None)?
             {
                 elements.push(FwRenderElement::Shell(element));
@@ -1202,8 +1511,8 @@ pub fn build_elements_for_output(
 #[cfg(test)]
 mod tests {
     use super::{
-        client_corner_mask, damage_for_dst, outer_corners, push_coverage, rounded_bands, subtract,
-        BandedElement, CornerMask, ALL_CORNERS,
+        client_corner_mask, damage_for_dst, frame_samples, outer_corners, push_coverage,
+        rounded_bands, samples_match, subtract, BandedElement, CornerMask, ALL_CORNERS,
     };
     use fw_ipc::messages::Rect;
     use smithay::{
@@ -1485,5 +1794,39 @@ mod tests {
         assert_eq!(pieces.len(), 4);
         let area: f64 = pieces.iter().map(|piece| piece.width * piece.height).sum();
         assert_eq!(area, 100.0 * 100.0 - 40.0 * 50.0);
+    }
+
+    #[test]
+    fn resize_samples_live_in_the_titlebar_and_detect_the_clean_commit() {
+        // 200x100, moldura inteira e buraco da superfície abaixo da titlebar.
+        let size = smithay::utils::Size::<i32, smithay::utils::Buffer>::from((200, 100));
+        let pixels = vec![7u8; 200 * 100 * 4];
+        let frame = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 200.0,
+            height: 100.0,
+        };
+        let surface = Rect {
+            x: 0.0,
+            y: 40.0,
+            width: 200.0,
+            height: 60.0,
+        };
+        let samples = frame_samples(&pixels, size, frame, surface, 1.0);
+        assert_eq!(samples.len(), 8, "uma amostra por coluna da titlebar");
+        for (offset, _) in &samples {
+            let y = (*offset / 4) / 200;
+            assert!((2..38).contains(&y), "amostra fora da titlebar: y={y}");
+        }
+        assert!(samples_match(&pixels, &samples), "buffer idêntico à cópia");
+        let mut hidden = pixels.clone();
+        for (offset, _) in &samples {
+            hidden[*offset..*offset + 4].copy_from_slice(&[200, 10, 30, 255]);
+        }
+        assert!(
+            !samples_match(&hidden, &samples),
+            "papel de parede no lugar da moldura"
+        );
     }
 }

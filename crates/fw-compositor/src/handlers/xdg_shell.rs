@@ -466,6 +466,15 @@ impl Compositor {
         pointer.set_grab(self, grab, serial, Focus::Keep);
         self.grab_capture_pending = Some((window_id.clone(), true));
         self.grab_shell_snapshot = None;
+        self.resize_capture = (kind == GrabKind::Resize).then(|| crate::state::ResizeCapture {
+            window: window_id.clone(),
+            output: output_id.clone(),
+            edge,
+            stage: crate::state::ResizeCaptureStage::Snapshot,
+            armed_commit: 0,
+            started_at: std::time::Instant::now(),
+        });
+        self.resize_background = None;
         self.grab_release_pending = None;
         self.minimize_pending = None;
         self.send_event(Event::Grab {
@@ -561,11 +570,22 @@ impl Compositor {
         // Mesmo contrato do grab do cliente: a soltura precisa chegar ao
         // WebKit para o DOM não ficar com o botão preso após o arrasto.
         pointer.set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Keep);
-        // Só o MOVE usa a cópia congelada (ghost-free). O RESIZE repinta a
-        // decoração ao vivo do buffer WebKit, reescalada para o alvo entre
-        // commits (genérico para qualquer layout/fundo, segue o ponteiro).
-        self.grab_capture_pending = (kind == GrabKind::Move).then(|| (window_id.to_owned(), true));
+        // Os dois kinds copiam a moldura antes de o DOM escondê-la. No move a
+        // cópia desenha o arrasto inteiro (ghost-free). No resize ela cobre só
+        // o intervalo em que a moldura fica escondida: o compositor captura a
+        // página sem ela e usa esse fundo limpo nas faixas expostas pelo
+        // encolhimento (sem rastro da moldura/sombra antigas).
+        self.grab_capture_pending = Some((window_id.to_owned(), true));
         self.grab_shell_snapshot = None;
+        self.resize_capture = (kind == GrabKind::Resize).then(|| crate::state::ResizeCapture {
+            window: window_id.to_owned(),
+            output: output_id.clone(),
+            edge,
+            stage: crate::state::ResizeCaptureStage::Snapshot,
+            armed_commit: 0,
+            started_at: std::time::Instant::now(),
+        });
+        self.resize_background = None;
         self.grab_release_pending = None;
         self.minimize_pending = None;
         self.send_event(Event::Grab {

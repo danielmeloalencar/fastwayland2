@@ -271,6 +271,33 @@ impl Compositor {
             Command::StartResize { window, edge } => {
                 self.start_shell_drag(&window, fw_ipc::messages::GrabKind::Resize, Some(edge));
             }
+            Command::GrabHidden { window } => {
+                // Confirmação do DOM depois do evento `snapshot`: só agora o
+                // compositor pode capturar o fundo limpo no próximo commit.
+                let Some(capture) = self.resize_capture.as_mut() else {
+                    return;
+                };
+                if capture.window != window {
+                    tracing::warn!(
+                        window,
+                        ativo = %capture.window,
+                        "ack de moldura escondida de outra janela"
+                    );
+                    return;
+                }
+                if capture.stage != crate::state::ResizeCaptureStage::WaitHidden {
+                    return;
+                }
+                let output = capture.output.clone();
+                capture.stage = crate::state::ResizeCaptureStage::WaitCommit;
+                capture.armed_commit = self.shell_commits.get(&output).copied().unwrap_or(0);
+                tracing::debug!(
+                    window,
+                    output,
+                    commit = capture.armed_commit,
+                    "moldura escondida confirmada; fundo limpo armado"
+                );
+            }
             Command::ShowMenu { window, at } => {
                 self.send_event(Event::WindowMenu {
                     window,

@@ -45,6 +45,7 @@ impl CompositorHandler for Compositor {
         }
         self.apply_geometry_transactions(&root);
         if let Some(output_name) = self.shell_output_of(&root) {
+            *self.shell_commits.entry(output_name.clone()).or_default() += 1;
             // O IPC de regiões chega antes do pixels do DOM. Só agora a origem
             // dos crops pode avançar; durante o intervalo o compositor continua
             // usando o buffer anterior e relocando somente o destino. Cada host
@@ -94,6 +95,9 @@ impl CompositorHandler for Compositor {
                     }
                     self.resize_targets.remove(&window_id);
                     self.grab_release_pending = None;
+                    // O DOM já commitou o tamanho final: as faixas expostas
+                    // agora vêm do buffer vivo, sem o fundo congelado.
+                    self.resize_background = None;
                 }
             }
         }

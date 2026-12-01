@@ -87,7 +87,7 @@ function warnNotImplemented(api: string, detail = "a chamada não tem efeito"): 
   console.warn(`[fast-wayland] @notImplemented ${api}: ${detail}`);
 }
 
-export type GrabPhase = "start" | "snapshot" | "move" | "end";
+export type GrabPhase = "start" | "snapshot" | "resume" | "move" | "end";
 
 interface EventMeta {
   phase?: GrabPhase;
@@ -441,9 +441,10 @@ export function receiveEvent(message: WireEvent): void {
   }
   if (message.event === "grab" && message.window) {
     const phase = message.phase ?? "start";
-    // `snapshot` só avisa que o compositor já copiou a moldura. O DOM esconde
-    // a janela, mas a política do desktop não recebe um segundo `start`.
-    if (phase === "snapshot") {
+    // `snapshot` avisa que o compositor já copiou a moldura; `resume` avisa
+    // que ele já capturou o fundo limpo do resize. Nenhuma das duas fases é
+    // uma decisão nova da política do desktop (o `start` já foi entregue).
+    if (phase === "snapshot" || phase === "resume") {
       recordEvent({
         type: "grab",
         window: message.window,
@@ -455,6 +456,16 @@ export function receiveEvent(message: WireEvent): void {
         cancelled: message.cancelled ?? false,
       });
       notify();
+      // Resize com decoração do servidor: só depois que o DOM escondeu a
+      // moldura (notify acima) o compositor pode capturar a página sem ela
+      // no próximo commit. O `resume` seguinte devolve a moldura ao vivo.
+      if (phase === "snapshot" && message.kind === "resize") {
+        bridge()?.send({
+          type: "command",
+          id: nextSerial++,
+          command: { type: "grabHidden", window: message.window },
+        });
+      }
       return;
     }
     const command: Command = {
@@ -750,12 +761,19 @@ export const WindowLayer: (props: {
       const lastStart = grabs.findIndex((event) => event.phase === "start");
       const snapshotReady = lastStart >= 0
         && grabs.slice(0, lastStart).some((event) => event.phase === "snapshot");
+      const resumed = lastStart >= 0
+        && grabs.slice(0, lastStart).some((event) => event.phase === "resume");
       const grabbing = lastGrab?.type === "grab" && lastGrab.phase !== "end";
-      // Só o MOVE congela/oculta o DOM (cópia congelada ghost-free). No RESIZE
-      // o shell repinta a decoração ao vivo no tamanho alvo — genérico para
-      // qualquer layout/gradiente/vidro; o compositor reescala o buffer vivo
-      // para o alvo entre commits para seguir o ponteiro sem saltos.
+      // Só o MOVE congela/oculta o DOM durante o arrasto inteiro (cópia
+      // congelada ghost-free). No RESIZE a janela esconde apenas entre o
+      // snapshot e o resume: esse é o intervalo em que o compositor captura a
+      // página sem a moldura para usar como fundo limpo nas faixas expostas
+      // pelo encolhimento. Depois do resume a decoração volta ao vivo.
       const freezing = grabbing && lastGrab?.kind === "move";
+      const hidingResize = grabbing
+        && lastGrab?.kind === "resize"
+        && snapshotReady
+        && !resumed;
       if (freezing && !frozenGeometries.current.has(window.id)) {
         frozenGeometries.current.set(window.id, window.geometry);
       } else if (!freezing) {
@@ -768,7 +786,7 @@ export const WindowLayer: (props: {
         top: rect.y,
         width: rect.width,
         height: rect.height,
-        ...((freezing && snapshotReady)
+        ...(((freezing && snapshotReady) || hidingResize)
           || (window.minimized && frameCapturedWindows.has(window.id))
           ? { visibility: "hidden" } : {}),
       };

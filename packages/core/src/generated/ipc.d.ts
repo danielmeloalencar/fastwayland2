@@ -31,7 +31,7 @@ export type Patch = { "slice": "windows", windows: Array<WindowSnapshot>, } | { 
 
 export type Edge = "top" | "bottom" | "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
-export type Command = { "type": "setGeometry", serial: number, window: string, rect: Rect, } | { "type": "ack", serial: number, } | { "type": "focus", window: string, } | { "type": "raise", window: string, } | { "type": "close", window: string, } | { "type": "minimize", window: string, } | { "type": "toggleMaximize", window: string, } | { "type": "toggleFullscreen", window: string, } | { "type": "startMove", window: string, } | { "type": "startResize", window: string, edge: Edge, } | { "type": "showMenu", window: string, at: Point, } | { "type": "moveToWorkspace", window: string, workspace: string, } | { "type": "moveToOutput", window: string, output: string, } | { "type": "setAlwaysOnTop", window: string, value: boolean, };
+export type Command = { "type": "setGeometry", serial: number, window: string, rect: Rect, } | { "type": "ack", serial: number, } | { "type": "focus", window: string, } | { "type": "raise", window: string, } | { "type": "close", window: string, } | { "type": "minimize", window: string, } | { "type": "toggleMaximize", window: string, } | { "type": "toggleFullscreen", window: string, } | { "type": "startMove", window: string, } | { "type": "startResize", window: string, edge: Edge, } | { "type": "showMenu", window: string, at: Point, } | { "type": "moveToWorkspace", window: string, workspace: string, } | { "type": "moveToOutput", window: string, output: string, } | { "type": "setAlwaysOnTop", window: string, value: boolean, } | { "type": "grabHidden", window: string, };
 
 export type GrabKind = "move" | "resize";
 
@@ -40,7 +40,7 @@ export type GrabKind = "move" | "resize";
  * O JS usa `start` para preparar snap/preview, `move` durante o arrasto e
  * `end` (ou `cancelled`) para decidir o encaixe final.
  */
-export type GrabPhase = "start" | "snapshot" | "move" | "end";
+export type GrabPhase = "start" | "snapshot" | "resume" | "move" | "end";
 
 export type WindowRequest = { "kind": "minimize" } | { "kind": "maximize" } | { "kind": "unmaximize" } | { "kind": "fullscreen" } | { "kind": "unfullscreen" } | { "kind": "move" } | { "kind": "resize" } | { "kind": "activate" };
 

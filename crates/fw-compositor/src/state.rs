@@ -50,6 +50,44 @@ pub(crate) struct GrabShellSnapshot {
     /// só tem pixels até o tamanho original — usá-lo amostraria preto.
     pub frame_source: Rect,
     pub surface_source: Rect,
+    /// Amostras de pixels dentro da moldura copiada. O compositor compara com
+    /// o buffer vivo para saber se o commit já é o da página sem a moldura.
+    pub samples: Vec<FrameSample>,
+}
+
+/// `(offset no buffer, rgba)` de um ponto dentro da moldura.
+pub(crate) type FrameSample = (usize, [u8; 4]);
+
+/// Página do shell capturada com a moldura redimensionada escondida. As faixas
+/// expostas pelo encolhimento amostram este buffer em vez do último commit do
+/// WebKit, que ainda contém a moldura/sombra antigas (rastro do resize).
+pub(crate) struct ResizeBackground {
+    pub output: String,
+    pub buffer: MemoryRenderBuffer,
+}
+
+/// Estágio do handshake que produz o fundo limpo de um resize.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResizeCaptureStage {
+    /// Moldura ainda não copiada; o shell não deve esconder nada.
+    Snapshot,
+    /// Cópia feita e evento `Snapshot` entregue; espera o shell confirmar.
+    WaitHidden,
+    /// Shell confirmou; o próximo commit já pode ser a página sem a moldura.
+    WaitCommit,
+    /// Fundo capturado; espera o commit com a moldura visível de novo.
+    WaitResumeCommit,
+}
+
+pub(crate) struct ResizeCapture {
+    pub window: String,
+    pub output: String,
+    pub edge: Option<fw_ipc::messages::Edge>,
+    pub stage: ResizeCaptureStage,
+    /// `shell_commits` no instante do ack/da captura: somente um commit
+    /// posterior pode ser usado, o anterior ainda pode ter a moldura.
+    pub armed_commit: u64,
+    pub started_at: std::time::Instant,
 }
 
 pub struct Compositor {
@@ -82,6 +120,14 @@ pub struct Compositor {
     pub grab_capture_pending: Option<(String, bool)>,
     /// Pixels da página no instante em que o grab começou.
     pub grab_shell_snapshot: Option<GrabShellSnapshot>,
+    /// Handshake do fundo limpo no resize com decoração do servidor.
+    pub resize_capture: Option<ResizeCapture>,
+    /// Página sem a moldura do resize, usada no plano de fundo até o commit
+    /// final do shell (inclui o intervalo pós-release).
+    pub resize_background: Option<ResizeBackground>,
+    /// Commits do shell por output. O resize usa o contador para só capturar
+    /// um buffer posterior ao ack do DOM (nunca um commit já em trânsito).
+    pub shell_commits: HashMap<String, u64>,
     /// Fim do grab aguardando o commit que torna a moldura do DOM visível.
     pub grab_release_pending: Option<(String, std::time::Instant)>,
     /// Soltura de botão adiada pelo fim de um grab de arrasto: reentregue
@@ -184,6 +230,9 @@ impl Compositor {
             shell_region_window_geometries: HashMap::new(),
             grab_capture_pending: None,
             grab_shell_snapshot: None,
+            resize_capture: None,
+            resize_background: None,
+            shell_commits: HashMap::new(),
             grab_release_pending: None,
             pending_grab_release: None,
             minimize_pending: None,
