@@ -18,6 +18,8 @@ from m1_11_tty import (  # type: ignore[import-not-found]
     elapsed_ms,
     host_pids,
     hotplug_status,
+    ipc_health,
+    ipc_report,
     markers,
     output_report,
     parse_matrix,
@@ -201,6 +203,40 @@ class LatencyTest(unittest.TestCase):
 
     def test_zero(self) -> None:
         self.assertEqual(elapsed_ms(5, 5), 0)
+
+
+class IpcHealthTest(unittest.TestCase):
+    """O destino IPC morto que vazava (execução real de 2026-12-01, 19:42)
+    produzia um aviso por quadro por host morto. A medição tem de distinguir
+    isso das conexões curtas do shell, que fecham sozinhas."""
+
+    CONNECT = "2026-01-01T00:00:00Z  INFO fw_compositor::geometry: shell conectado ao IPC de geometria"
+    REMOVED = "2026-01-01T00:00:00Z  INFO fw_compositor::geometry: destino IPC removido clients=2"
+    FAIL = "2026-01-01T00:00:00Z  WARN fw_compositor::geometry: falha ao enviar snapshot ao host error=Broken pipe"
+
+    def test_session_with_short_lived_connections_is_ok(self) -> None:
+        # 199 conexões aceitas, 197 removidas, 2 hosts vivos, 23 avisos
+        # transitórios: é o perfil real da execução verde das 20:23.
+        text = "\n".join(
+            [self.CONNECT] * 199 + [self.REMOVED] * 197 + [self.FAIL] * 23
+        )
+        report = ipc_report(text)
+        self.assertEqual(report["ipc_pendentes"], 2)
+        self.assertEqual(report["ipc_send_falhas"], 23)
+        self.assertEqual(ipc_health(report, 2), "ok")
+
+    def test_dead_destination_still_listed_fails(self) -> None:
+        # O defeito: 203 aceitas, nenhuma removida — 201 destinos mortos no Vec.
+        report = ipc_report("\n".join([self.CONNECT] * 203))
+        self.assertEqual(report["ipc_pendentes"], 203)
+        self.assertEqual(ipc_health(report, 2), "fail")
+
+    def test_flood_of_send_failures_fails_even_when_removed(self) -> None:
+        text = "\n".join([self.CONNECT] * 20 + [self.REMOVED] * 20 + [self.FAIL] * 1_001)
+        self.assertEqual(ipc_health(ipc_report(text), 2), "fail")
+
+    def test_session_without_ipc_is_not_tested(self) -> None:
+        self.assertEqual(ipc_health(ipc_report("nada aqui"), 2), "not_tested")
 
 
 if __name__ == "__main__":

@@ -271,6 +271,7 @@ echo "FASE 2/4 HOTPLUG: desplugue e replugue o cabo do segundo monitor agora (${
 # segundos de antecedência quando o cabo é mexido rápido.
 left="$HOTPLUG_TIMEOUT"
 while [[ "$left" -gt 0 ]]; do
+  plain
   python3 "$ROOT/scripts/lib/m1_11_tty.py" markers "$EVIDENCE/compositor-plain.log" \
     > "$EVIDENCE/markers-hotplug.txt" 2>/dev/null || true
   if grep -q '^hotplug=ok$' "$EVIDENCE/markers-hotplug.txt"; then
@@ -429,16 +430,33 @@ EOF
   if [[ "$matriz" != "ok" ]]; then fail=1; fi
 fi
 # Destinos IPC mortos não podem acumular: cada conexão caída é removida da lista
-# de envio. A execução de 2026-12-01 deixou 2 hosts mortos e produziu 38.987
-# avisos de Broken pipe. Um punhado de falhas transitórias durante o `kill -KILL`
-# deliberado é esperado; mais que isso é destino velho no Vec.
-ipc_send_falhas="$(grep -c 'falha ao enviar snapshot ao host\|falha ao enviar evento ao host' "$EVIDENCE/compositor-plain.log" || true)"
-mark "ipc_send_falhas=$ipc_send_falhas"
-if [[ "$ipc_send_falhas" -gt 5 ]]; then
-  mark "ipc_limpo=fail"
-  fail=1
+# de envio. A execução de 2026-12-01 (19:42) deixou 2 hosts mortos no `Vec` e
+# produziu 38.987 avisos de Broken pipe. O shell abre e fecha conexões curtas a
+# cada rodada de comandos, o que dá dezenas de avisos transitórios — o que
+# distingue saúde de vazamento é quantas conexões aceitas ficaram sem remoção
+# (só os hosts vivos podem estar pendentes). `plain` antes da leitura: sem ele o
+# arquivo ainda é o da fase do hotplug e a medição sai subestimada.
+plain
+ipc_markers="$EVIDENCE/ipc-markers.txt"
+if python3 "$ROOT/scripts/lib/m1_11_tty.py" ipc "$EVIDENCE/compositor-plain.log" \
+  "$host_count" > "$ipc_markers"; then
+  # shellcheck disable=SC1091
+  source "$ipc_markers"
 else
-  mark "ipc_limpo=ok"
+  ipc_conexoes=0
+  ipc_removidos=0
+  ipc_pendentes=0
+  ipc_send_falhas=0
+  ipc_limpo="error"
+  fail=1
+fi
+mark "ipc_conexoes=$ipc_conexoes"
+mark "ipc_removidos=$ipc_removidos"
+mark "ipc_pendentes=$ipc_pendentes"
+mark "ipc_send_falhas=$ipc_send_falhas"
+mark "ipc_limpo=$ipc_limpo"
+if [[ "$ipc_limpo" == "fail" ]]; then
+  fail=1
 fi
 mark "fail=$fail"
 # Menus de janela em GTK4/Chrome ficam como não testados (o menu é do cliente).

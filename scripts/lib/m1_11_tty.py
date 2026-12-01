@@ -12,6 +12,7 @@ Uso:
   m1_11_tty.py host-pids <binário>          # PIDs do shell-host lidos de /proc
   m1_11_tty.py windows <snapshot.json>      # janelas de clientes no snapshot
   m1_11_tty.py matrix <matrix.txt>          # classes/matriz a partir das linhas
+  m1_11_tty.py ipc <compositor.log> <hosts> # destinos IPC aceitos/removidos
   m1_11_tty.py ms <inicio_ns> <fim_ns>      # latência em milissegundos
 """
 import json
@@ -166,6 +167,41 @@ def parse_matrix(lines: list) -> dict:
     return {"classes": len(classes), "matriz": status, "kill_fallback_classes": fallback}
 
 
+# O shell abre e fecha conexões curtas de IPC a cada rodada de comandos, o que
+# produz dezenas de avisos transitórios de Broken pipe (23 numa sessão de ~3 min).
+# O defeito real — destino morto que nunca sai do `Vec` — deu 38.987 avisos.
+IPC_TRANSIENT_CEILING = 100
+
+
+def ipc_report(text: str) -> dict:
+    """Saúde dos destinos IPC do compositor: conexões aceitas, remoções efetivas
+    e avisos de entrega. `ipc_pendentes` é o que ficou na lista de envio sem
+    remoção — só os hosts vivos podem estar pendentes."""
+    connects = len(
+        re.findall(r"fw_compositor::geometry: shell conectado ao IPC de geometria", text)
+    )
+    removed = len(re.findall(r"fw_compositor::geometry: destino IPC removido", text))
+    send_fails = len(re.findall(r"falha ao enviar (?:snapshot|evento) ao host", text))
+    return {
+        "ipc_conexoes": connects,
+        "ipc_removidos": removed,
+        "ipc_pendentes": max(connects - removed, 0),
+        "ipc_send_falhas": send_fails,
+    }
+
+
+def ipc_health(report: dict, live_hosts: int) -> str:
+    """`ok` se nada ficou pendente além dos hosts vivos e os avisos de entrega
+    ficam na ordem das transitórias. Sem conexão alguma, `not_tested`."""
+    if not report["ipc_conexoes"]:
+        return "not_tested"
+    if report["ipc_pendentes"] > live_hosts:
+        return "fail"
+    if report["ipc_send_falhas"] > IPC_TRANSIENT_CEILING:
+        return "fail"
+    return "ok"
+
+
 def elapsed_ms(start_ns: int, end_ns: int) -> int:
     return int(round((end_ns - start_ns) / 1_000_000))
 
@@ -206,6 +242,11 @@ def main(argv: list) -> int:
     if mode == "matrix" and len(argv) == 3:
         with open(argv[2], encoding="utf-8") as handle:
             _emit(parse_matrix(handle.readlines()))
+        return 0
+    if mode == "ipc" and len(argv) == 4:
+        report = ipc_report(log_text(argv[2]))
+        _emit(report)
+        print(f"ipc_limpo={ipc_health(report, int(argv[3]))}")
         return 0
     if mode == "ms" and len(argv) == 4:
         print(elapsed_ms(int(argv[2]), int(argv[3])))
