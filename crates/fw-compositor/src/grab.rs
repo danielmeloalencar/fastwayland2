@@ -91,13 +91,16 @@ impl ClientDragGrab {
     }
 
     fn emit(&self, data: &Compositor, phase: GrabPhase, pointer: Point<f64, Logical>) {
+        // O SDK recebe o ponteiro em coordenadas do output da janela, não do
+        // espaço global: a política de snap compara com a work area local.
+        let origin = data.output_origin(&self.output_id);
         data.send_event(Event::Grab {
             window: self.window.clone(),
             kind: self.kind,
             edge: self.edge,
             pointer: WirePoint {
-                x: pointer.x,
-                y: pointer.y,
+                x: pointer.x - f64::from(origin.x),
+                y: pointer.y - f64::from(origin.y),
             },
             output_id: self.output_id.clone(),
             cancelled: self.cancelled,

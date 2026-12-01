@@ -18,6 +18,9 @@ done
 }
 
 EVIDENCE_ABS="$(cd "$EVIDENCE" && pwd)"
+# Sockets de execução anterior não têm listener: o cleanup mata o grupo
+# de processos ao sair. Sem limpeza o bind falha na reexecução.
+rm -f "$EVIDENCE_ABS/ipc.sock" "$EVIDENCE_ABS/control.sock"
 cat > "$EVIDENCE/bundle/index.html" <<'EOF'
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">

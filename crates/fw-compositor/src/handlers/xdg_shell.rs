@@ -145,9 +145,7 @@ impl XdgShellHandler for Compositor {
         if self.spike_last_mapped.as_ref() == Some(wl_surface) {
             self.spike_last_mapped = None;
         }
-        if self.shell_surface.as_ref() == Some(wl_surface) {
-            self.shell_surface = None;
-        }
+        self.shell_surfaces.retain(|_, entry| entry != wl_surface);
         tracing::info!(%id, "toplevel destruído; janela removida do snapshot");
         self.send_snapshot();
     }
@@ -164,7 +162,9 @@ impl XdgShellHandler for Compositor {
         let legacy = app_id.as_deref() == Some("dev.fast_wayland.Shell")
             && std::env::var_os("FW_LEGACY_SHELL_APP_ID").is_some();
         if self.is_privileged_surface(surface.wl_surface()) || legacy {
-            self.shell_surface = Some(surface.wl_surface().clone());
+            // A associação ao output acontece no fullscreen_request: cada host
+            // faz fullscreen no SEU monitor e o compositor registra a superfície
+            // naquele output (ARCHITECTURE §2, um host por output).
             if let Some(window) = mapped_window(&self.space, surface.wl_surface()) {
                 window.set_activated(false);
                 self.space.map_element(window, (0, 0), false);
@@ -198,8 +198,12 @@ impl XdgShellHandler for Compositor {
     fn fullscreen_request(
         &mut self,
         surface: ToplevelSurface,
-        _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+        output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
     ) {
+        if self.is_privileged_surface(surface.wl_surface()) {
+            self.map_shell_to_output(&surface, output.as_ref());
+            return;
+        }
         self.emit_window_request(&surface, WireRequest::Fullscreen);
         self.apply_window_state(&surface, false, true);
     }
@@ -276,16 +280,22 @@ impl XdgShellHandler for Compositor {
             return;
         }
         // O protocolo fornece coordenadas surface-local; o SDK recebe coordenadas
-        // do output (ADR-005 §6).
-        let origin = mapped_window(&self.space, surface.wl_surface())
-            .and_then(|window| self.space.element_geometry(&window))
+        // do output (ADR-005 §6), locais do output real da janela.
+        let window = mapped_window(&self.space, surface.wl_surface());
+        let origin = window
+            .as_ref()
+            .and_then(|window| self.space.element_geometry(window))
             .map(|geometry| geometry.loc)
+            .unwrap_or_default();
+        let output_origin = window
+            .as_ref()
+            .map(|window| self.output_origin(&self.window_output_id(window)))
             .unwrap_or_default();
         self.send_event(Event::WindowMenu {
             window: surface.wl_surface().id().to_string(),
             at: WirePoint {
-                x: f64::from(location.x + origin.x),
-                y: f64::from(location.y + origin.y),
+                x: f64::from(location.x + origin.x - output_origin.x),
+                y: f64::from(location.y + origin.y - output_origin.y),
             },
         });
         surface.send_configure();
@@ -311,6 +321,12 @@ impl XdgShellHandler for Compositor {
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        if self.is_privileged_surface(surface.wl_surface()) {
+            // O host nunca sai de fullscreen; se sair, continua ocupando o
+            // output associado (ou o primary como fallback).
+            self.map_shell_to_output(&surface, None);
+            return;
+        }
         self.emit_window_request(&surface, WireRequest::Unfullscreen);
         self.apply_window_state(&surface, false, false);
     }
@@ -328,6 +344,45 @@ impl XdgShellHandler for Compositor {
 delegate_xdg_shell!(Compositor);
 
 impl Compositor {
+    /// Registra a superfície do shell no output pedido pelo host (fullscreen
+    /// no monitor dele) e a posiciona na origem desse output. Sem output no
+    /// pedido, usa o primeiro — comportamento do host único anterior.
+    fn map_shell_to_output(
+        &mut self,
+        surface: &ToplevelSurface,
+        requested: Option<&smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+    ) {
+        let output = requested
+            .and_then(smithay::output::Output::from_resource)
+            .or_else(|| self.space.outputs().next().cloned());
+        let Some(output) = output else {
+            tracing::warn!("fullscreen do shell sem output mapeado");
+            return;
+        };
+        let name = output.name();
+        let location = self.space.output_geometry(&output).map(|geo| geo.loc);
+        let mode = output.current_mode();
+        self.shell_surfaces
+            .retain(|_, entry| entry != surface.wl_surface());
+        self.shell_surfaces
+            .insert(name.clone(), surface.wl_surface().clone());
+        if let Some(window) = mapped_window(&self.space, surface.wl_surface()) {
+            window.set_activated(false);
+            if let Some(location) = location {
+                self.space.map_element(window, location, false);
+            }
+        }
+        if let Some(mode) = mode {
+            surface.with_pending_state(|state| {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+                state.size = Some(mode.size.to_logical(1));
+            });
+            surface.send_pending_configure();
+        }
+        tracing::info!(output = %name, "plano do shell associado ao output");
+        self.send_snapshot();
+    }
+
     fn emit_window_request(&self, surface: &ToplevelSurface, request: WireRequest) {
         tracing::info!(app_id = ?app_id_of(surface), ?request, "pedido de estado do cliente");
         self.send_event(Event::WindowRequest {
@@ -382,7 +437,8 @@ impl Compositor {
         // Um arrasto move a janela de verdade: qualquer geometria alvo de
         // maximize/restore pendente deixa de valer.
         self.window_geometry_targets.remove(&window_id);
-        let output_id = self.primary_output_id();
+        let output_id = self.window_output_id(&window);
+        let output_origin = self.output_origin(&output_id);
         if kind == GrabKind::Resize {
             surface.with_pending_state(|state| {
                 state.states.set(xdg_toplevel::State::Resizing);
@@ -411,8 +467,8 @@ impl Compositor {
             kind,
             edge,
             pointer: WirePoint {
-                x: pointer.current_location().x,
-                y: pointer.current_location().y,
+                x: pointer.current_location().x - f64::from(output_origin.x),
+                y: pointer.current_location().y - f64::from(output_origin.y),
             },
             output_id,
             cancelled: false,
@@ -453,12 +509,14 @@ impl Compositor {
         let Some(element_geometry) = self.space.element_geometry(&window) else {
             return;
         };
+        let output_id = self.window_output_id(&window);
+        let output_origin = self.output_origin(&output_id);
         let pointer_at = pointer.current_location();
+        let shell_surface = self.shell_surface_for(&output_id);
         let start_data = pointer
             .grab_start_data()
             .unwrap_or_else(|| PointerGrabStartData {
-                focus: self
-                    .shell_surface
+                focus: shell_surface
                     .as_ref()
                     .map(|surface| (surface.clone(), pointer_at)),
                 button: 0x110,
@@ -482,7 +540,6 @@ impl Compositor {
             });
             toplevel.send_pending_configure();
         }
-        let output_id = self.primary_output_id();
         let grab = ClientDragGrab::new(
             start_data,
             toplevel,
@@ -505,8 +562,8 @@ impl Compositor {
             kind,
             edge,
             pointer: WirePoint {
-                x: pointer_at.x,
-                y: pointer_at.y,
+                x: pointer_at.x - f64::from(output_origin.x),
+                y: pointer_at.y - f64::from(output_origin.y),
             },
             output_id,
             cancelled: false,
@@ -548,11 +605,16 @@ impl Compositor {
                 );
             }
         }
-        let output_id = self.primary_output_id();
+        // Maximize/fullscreen usam o output REAL da janela: a work area e o
+        // modo são dele, e a origem no Space desloca pela posição do output.
+        let output_id = mapped_window(&self.space, surface.wl_surface())
+            .map(|window| self.window_output_id(&window))
+            .unwrap_or_else(|| self.primary_output_id());
+        let output_origin = self.output_origin(&output_id);
         let area = if fullscreen {
             self.space
                 .outputs()
-                .next()
+                .find(|output| output.name() == output_id)
                 .and_then(|output| output.current_mode())
                 .map(|mode| {
                     let size = mode.size.to_logical(1);
@@ -590,8 +652,8 @@ impl Compositor {
             (rect.x, rect.y)
         } else {
             (
-                (area.x + left).round() as i32,
-                (area.y + top).round() as i32,
+                output_origin.x + (area.x + left).round() as i32,
+                output_origin.y + (area.y + top).round() as i32,
             )
         };
         surface.with_pending_state(|state| {

@@ -176,7 +176,9 @@ impl Compositor {
                     })
                     .cloned()
             });
-            let is_shell = target.as_ref() == self.shell_surface.as_ref();
+            let is_shell = target
+                .as_ref()
+                .is_some_and(|surface| self.is_shell_surface(surface));
             tracing::info!(
                 location = ?pointer.current_location(),
                 is_shell,

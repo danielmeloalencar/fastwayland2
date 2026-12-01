@@ -44,11 +44,15 @@ impl CompositorHandler for Compositor {
             root = parent;
         }
         self.apply_geometry_transactions(&root);
-        if self.shell_surface.as_ref() == Some(&root) {
+        if let Some(output_name) = self.shell_output_of(&root) {
             // O IPC de regiões chega antes do pixels do DOM. Só agora a origem
             // dos crops pode avançar; durante o intervalo o compositor continua
-            // usando o buffer anterior e relocando somente o destino.
-            self.shell_committed_regions.clone_from(&self.shell_regions);
+            // usando o buffer anterior e relocando somente o destino. Cada host
+            // só avança as regiões do SEU output: o commit de um monitor não
+            // pode congelar/descasar o recorte do outro.
+            if let Some(regions) = self.shell_regions.get(&output_name).cloned() {
+                self.shell_committed_regions.insert(output_name, regions);
+            }
             // O DOM já recebeu o `end` e voltou a mostrar a moldura. Só agora
             // que o pixels correspondentes foram commitados é seguro soltar a
             // cópia usada durante o grab; fazer isso no `end` causa a piscada.

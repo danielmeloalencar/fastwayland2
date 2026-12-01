@@ -439,11 +439,11 @@ impl Compositor {
         if !self.geometry.pending.is_empty() {
             tracing::debug!(
                 surface = ?shell_surface.id(),
-                shell = ?self.shell_surface.as_ref().map(Resource::id),
+                shell = self.is_shell_surface(shell_surface),
                 "commit observado com geometria pendente"
             );
         }
-        if self.shell_surface.as_ref() != Some(shell_surface) {
+        if !self.is_shell_surface(shell_surface) {
             return;
         }
         let ready = self.geometry.ready();
@@ -558,9 +558,7 @@ impl Compositor {
                 // O shell é privilegiado e ocupa o output inteiro: nunca deve
                 // aparecer como janela na política (nem antes do app_id ser
                 // anunciado pelo cliente).
-                if self.shell_surface.as_ref() == Some(surface)
-                    || self.is_privileged_surface(surface)
-                {
+                if self.is_shell_surface(surface) || self.is_privileged_surface(surface) {
                     return None;
                 }
                 let (app_id, title) = with_states(surface, |states| {
@@ -602,6 +600,10 @@ impl Compositor {
                 if geometry.size.w == 0 || geometry.size.h == 0 {
                     return None;
                 }
+                // O output é o REAL da janela e a geometria é local dele: o
+                // SDK posiciona janelas dentro da página do próprio output.
+                let window_output = self.window_output_id(window);
+                let origin = self.output_origin(&window_output);
                 // `geometry` é o retângulo visível declarado pelo cliente;
                 // `bufferInsets` é a margem até a borda do buffer (sombra CSD).
                 // Smithay já devolve `geometry` recortada ao bbox.
@@ -638,10 +640,10 @@ impl Compositor {
                     parent_id: None,
                     modal: false,
                     workspace_id: "ws-1".into(),
-                    output_id: output_id.clone(),
+                    output_id: window_output,
                     geometry: fw_ipc::messages::Rect {
-                        x: f64::from(geometry.loc.x),
-                        y: f64::from(geometry.loc.y),
+                        x: f64::from(geometry.loc.x - origin.x),
+                        y: f64::from(geometry.loc.y - origin.y),
                         width: f64::from(geometry.size.w),
                         height: f64::from(geometry.size.h),
                     },
@@ -690,6 +692,7 @@ impl Compositor {
             })
             .collect();
         let work_area = self.work_area(&output_id);
+        let primary_output = output_id.clone();
         let snapshot = ShellMessage::Snapshot(Snapshot {
             version: IPC_VERSION,
             output_id,
@@ -702,16 +705,18 @@ impl Compositor {
                 .map(|output| {
                     let name = output.name();
                     let mode = output.current_mode();
+                    let location = self.space.output_geometry(output).map(|geo| geo.loc);
+                    let primary = name == primary_output;
                     OutputSnapshot {
                         id: name.clone(),
                         name,
-                        x: 0,
-                        y: 0,
+                        x: location.map(|loc| loc.x).unwrap_or(0),
+                        y: location.map(|loc| loc.y).unwrap_or(0),
                         width: mode.map(|mode| mode.size.w).unwrap_or(1280),
                         height: mode.map(|mode| mode.size.h).unwrap_or(800),
                         scale: 1.0,
-                        focused: true,
-                        primary: true,
+                        focused: primary,
+                        primary,
                     }
                 })
                 .collect(),

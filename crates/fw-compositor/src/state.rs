@@ -52,7 +52,10 @@ pub struct Compositor {
     pub shell_socket_name: OsString,
     pub display_handle: DisplayHandle,
     pub space: Space<Window>,
-    pub shell_surface: Option<WlSurface>,
+    /// Superfície do shell (host) de cada output, pelo nome real do output.
+    /// ARCHITECTURE §2: um `fw-shell-host` por output; o supervisor acompanha
+    /// o hotplug. Um único `Option` sobrescreveria o host do segundo monitor.
+    pub shell_surfaces: HashMap<String, WlSurface>,
     /// Último toplevel mapeado, usado apenas pela instrumentação do spike M0-09.
     pub spike_last_mapped: Option<WlSurface>,
     /// Buracos legados dos spikes M0-06/M0-07.
@@ -158,7 +161,7 @@ impl Compositor {
             shell_socket_name,
             display_handle,
             space: Space::default(),
-            shell_surface: None,
+            shell_surfaces: HashMap::new(),
             spike_last_mapped: None,
             shell_holes: Vec::new(),
             shell_regions: HashMap::new(),
@@ -252,6 +255,57 @@ impl Compositor {
             .is_some_and(|state| state.privileged)
     }
 
+    /// Superfície do shell daquele output, se o host já anunciou fullscreen.
+    pub fn shell_surface_for(&self, output_name: &str) -> Option<WlSurface> {
+        self.shell_surfaces.get(output_name).cloned()
+    }
+
+    /// Verdadeiro para qualquer superfície de shell já registrada.
+    pub fn is_shell_surface(&self, surface: &WlSurface) -> bool {
+        self.shell_surfaces.values().any(|entry| entry == surface)
+    }
+
+    /// Output ao qual a superfície de shell está associada.
+    pub fn shell_output_of(&self, surface: &WlSurface) -> Option<String> {
+        self.shell_surfaces
+            .iter()
+            .find_map(|(name, entry)| (entry == surface).then(|| name.clone()))
+    }
+
+    /// Output real da janela: o que contém o centro da geometria no Space.
+    /// Snapshots, grabs e maximize precisam do output da janela, não do
+    /// primeiro da lista (o segundo monitor tem nome e origem próprios).
+    pub fn window_output_id(&self, window: &Window) -> String {
+        if let Some(geometry) = self.space.element_geometry(window) {
+            let center = (
+                geometry.loc.x + geometry.size.w / 2,
+                geometry.loc.y + geometry.size.h / 2,
+            );
+            for output in self.space.outputs() {
+                if let Some(output_geo) = self.space.output_geometry(output) {
+                    if center.0 >= output_geo.loc.x
+                        && center.0 < output_geo.loc.x + output_geo.size.w
+                        && center.1 >= output_geo.loc.y
+                        && center.1 < output_geo.loc.y + output_geo.size.h
+                    {
+                        return output.name();
+                    }
+                }
+            }
+        }
+        self.primary_output_id()
+    }
+
+    /// Origem do output no espaço global do compositor.
+    pub fn output_origin(&self, output_name: &str) -> Point<i32, Logical> {
+        self.space
+            .outputs()
+            .find(|output| output.name() == output_name)
+            .and_then(|output| self.space.output_geometry(output))
+            .map(|geometry| geometry.loc)
+            .unwrap_or_default()
+    }
+
     /// Devolve a superfície do shell junto com a ORIGEM dela no espaço, como
     /// `smithay::input::pointer` espera: o `wl_pointer.motion` é calculado
     /// internamente como `event.location - origem`. Devolver a coordenada
@@ -259,9 +313,10 @@ impl Compositor {
     /// nem clique na taskbar.
     fn shell_focus(
         &self,
+        output_name: &str,
         output_loc: Point<i32, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let surface = self.shell_surface.clone()?;
+        let surface = self.shell_surface_for(output_name)?;
         let origin = self
             .space
             .elements()
@@ -341,7 +396,7 @@ impl Compositor {
         if region.kind == ShellRegionKind::Frame && region.window.is_some() {
             let surface = self
                 .shell_regions
-                .get(&self.primary_output_id())
+                .get(&self.window_output_id(window))
                 .and_then(|regions| {
                     regions.iter().find(|candidate| {
                         candidate.kind == ShellRegionKind::Frame
@@ -364,7 +419,16 @@ impl Compositor {
     /// O snapshot continua descrevendo a área do cliente; maximize desconta
     /// essas margens para que Frame + cliente caibam exatamente na work area.
     pub(crate) fn shell_decoration_insets(&self, window_id: &str) -> (f64, f64, f64, f64) {
-        let output_id = self.primary_output_id();
+        let output_id = self
+            .space
+            .elements()
+            .find(|window| {
+                window
+                    .toplevel()
+                    .is_some_and(|toplevel| toplevel.wl_surface().id().to_string() == window_id)
+            })
+            .map(|window| self.window_output_id(window))
+            .unwrap_or_else(|| self.primary_output_id());
         let Some(regions) = self.shell_regions.get(&output_id) else {
             return (0.0, 0.0, 0.0, 0.0);
         };
@@ -398,16 +462,16 @@ impl Compositor {
         let typed = self.space.output_under(position).next().and_then(|output| {
             let output_loc = self.space.output_geometry(output)?.loc;
             let regions = self.shell_regions.get(&output.name())?;
-            Some((output_loc, regions))
+            Some((output.name(), output_loc, regions))
         });
 
-        if let Some((output_loc, regions)) = typed {
+        if let Some((output_name, output_loc, regions)) = typed {
             let local = position - output_loc.to_f64();
             for region in regions.iter().rev().filter(|region| {
                 region.kind == ShellRegionKind::Overlay && rect_contains(region.rect, local)
             }) {
                 if !region.passthrough {
-                    return self.shell_focus(output_loc);
+                    return self.shell_focus(&output_name, output_loc);
                 }
             }
 
@@ -418,7 +482,7 @@ impl Compositor {
                 let Some(toplevel) = window.toplevel() else {
                     continue;
                 };
-                if self.shell_surface.as_ref() == Some(toplevel.wl_surface())
+                if self.is_shell_surface(toplevel.wl_surface())
                     || self.is_privileged_surface(toplevel.wl_surface())
                 {
                     continue;
@@ -447,7 +511,7 @@ impl Compositor {
                             && rect_contains(self.region_rect(hole, window), local)
                     });
                     if !in_client_hole {
-                        return self.shell_focus(output_loc);
+                        return self.shell_focus(&output_name, output_loc);
                     }
                 }
             }
@@ -456,7 +520,7 @@ impl Compositor {
                 let Some(toplevel) = window.toplevel() else {
                     continue;
                 };
-                if self.shell_surface.as_ref() == Some(toplevel.wl_surface())
+                if self.is_shell_surface(toplevel.wl_surface())
                     || self.is_privileged_surface(toplevel.wl_surface())
                 {
                     continue;
@@ -484,7 +548,7 @@ impl Compositor {
                     && !region.passthrough
                     && rect_contains(region.rect, local)
             }) {
-                return self.shell_focus(output_loc);
+                return self.shell_focus(&output_name, output_loc);
             }
             return None;
         }
@@ -500,7 +564,7 @@ impl Compositor {
             let Some(toplevel) = window.toplevel() else {
                 continue;
             };
-            if in_hole && self.shell_surface.as_ref() == Some(toplevel.wl_surface()) {
+            if in_hole && self.is_shell_surface(toplevel.wl_surface()) {
                 continue;
             }
             let Some(geometry) = self.space.element_geometry(window) else {

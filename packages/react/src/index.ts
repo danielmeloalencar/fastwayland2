@@ -693,8 +693,16 @@ export const Shell = {
 
 const FULL_OUTPUT: CSSProperties = { position: "absolute", inset: 0 };
 
+/** Output desta página, injetado pelo fw-shell-host (FW_SHELL_OUTPUT). Sem ele
+ * (mock, testes, host único legado) a página renderiza todos os outputs. */
+function pageOutputId(): string | undefined {
+  return (globalThis as { __fwOutputId?: string }).__fwOutputId;
+}
+
 export const Outputs: (props: { children?: ReactNode }) => ReactNode = ({ children }) => {
-  const outputs = useOutputs();
+  const all = useOutputs();
+  const pageOutput = pageOutputId();
+  const outputs = pageOutput ? all.filter((output) => output.id === pageOutput) : all;
   if (outputs.length === 0) return createElement("div", { style: FULL_OUTPUT }, children);
   return createElement(
     "div",

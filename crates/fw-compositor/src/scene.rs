@@ -426,7 +426,7 @@ fn shell_region_element(
     destination: Rect,
     shell_round: Option<(f64, CornerMask)>,
 ) -> Result<Option<ShellElement>, Box<dyn Error>> {
-    let Some(surface) = state.shell_surface.clone() else {
+    let Some(surface) = state.shell_surface_for(&output.name()) else {
         return Ok(None);
     };
     let scale = Scale::from(output.current_scale().fractional_scale());
@@ -488,7 +488,7 @@ pub fn capture_grab_shell(state: &mut Compositor, renderer: &mut GlesRenderer, o
     let Some((window, from_grab)) = state.grab_capture_pending.take() else {
         return;
     };
-    let Some(surface) = state.shell_surface.clone() else {
+    let Some(surface) = state.shell_surface_for(&output.name()) else {
         return;
     };
     let base = with_states(&surface, |states| {
@@ -637,7 +637,7 @@ fn mirror_region_elements(
             window.toplevel().is_some_and(|toplevel| {
                 let surface = toplevel.wl_surface();
                 surface.id().to_string() == window_id
-                    && state.shell_surface.as_ref() != Some(surface)
+                    && !state.is_shell_surface(surface)
                     && !state.is_privileged_surface(surface)
             })
         })
@@ -885,7 +885,7 @@ pub fn build_elements_for_output(
         let Some(toplevel) = window.toplevel() else {
             continue;
         };
-        if state.shell_surface.as_ref() == Some(toplevel.wl_surface()) {
+        if state.is_shell_surface(toplevel.wl_surface()) {
             continue;
         }
         if state

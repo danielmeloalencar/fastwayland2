@@ -129,6 +129,9 @@ struct Options {
     metrics_file: Option<PathBuf>,
     content: ShellContent,
     bundle: Option<PathBuf>,
+    /// Nome do output (connector) deste host, definido pelo supervisor.
+    /// `None` preserva o comportamento de host único (fullscreen padrão).
+    output: Option<String>,
 }
 
 fn usage() {
@@ -143,6 +146,8 @@ fn options() -> Result<Option<Options>, String> {
         metrics_file: None,
         content: ShellContent::Basic,
         bundle: None,
+        output: std::env::var_os("FW_SHELL_OUTPUT")
+            .map(|value| value.to_string_lossy().into_owned()),
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -215,9 +220,30 @@ fn run() -> Result<glib::ExitCode, Box<dyn Error>> {
             options.metrics_file.clone(),
             content,
             options.bundle.clone(),
+            options.output.clone(),
         );
     });
     Ok(app.run_with_args(&["fw-shell-host"]))
+}
+
+/// Monitor cujo connector casa com o output deste host. Sem correspondência
+/// (por exemplo no aninhado, onde o connector é do compositor hospedeiro),
+/// o caller cai no fullscreen padrão.
+fn monitor_for_connector(connector: &str) -> Option<gdk::Monitor> {
+    let display = gdk::Display::default()?;
+    let monitors = display.monitors();
+    for index in 0..monitors.n_items() {
+        let Some(item) = monitors.item(index) else {
+            continue;
+        };
+        let Ok(monitor) = item.downcast::<gdk::Monitor>() else {
+            continue;
+        };
+        if monitor.connector().as_deref() == Some(connector) {
+            return Some(monitor);
+        }
+    }
+    None
 }
 
 fn build_window(
@@ -225,6 +251,7 @@ fn build_window(
     metrics_file: Option<PathBuf>,
     content: ShellContent,
     bundle: Option<PathBuf>,
+    output: Option<String>,
 ) {
     let window = ApplicationWindow::builder()
         .application(app)
@@ -263,6 +290,18 @@ fn build_window(
     // o socket é não bloqueante, então uma checagem periódica basta.
     let snapshot_stream = ipc.clone();
     let content_manager = UserContentManager::new();
+    if let Some(output) = &output {
+        // A página do SDK renderiza apenas o output deste host (`Outputs`):
+        // um documento por output, como manda a ARCHITECTURE §2.
+        let script = webkit6::UserScript::new(
+            &format!("window.__fwOutputId = {};", serde_json::json!(output)),
+            webkit6::UserContentInjectedFrames::AllFrames,
+            webkit6::UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        );
+        content_manager.add_script(&script);
+    }
     if std::env::var_os("FW_SHELL_DEBUG_DOM").is_some() {
         // Diagnóstico opcional: o título é observado por `connect_title_notify`
         // e prova que o evento chegou ao DOM (inclusive o alvo/classe), sem
@@ -565,8 +604,15 @@ fn build_window(
         }
     });
 
-    tracing::info!(pid = process::id(), "iniciando shell transparente");
-    window.fullscreen();
+    tracing::info!(
+        pid = process::id(),
+        output = output.as_deref(),
+        "iniciando shell transparente"
+    );
+    match output.as_deref().and_then(monitor_for_connector) {
+        Some(monitor) => window.fullscreen_on_monitor(&monitor),
+        None => window.fullscreen(),
+    }
     window.present();
 }
 

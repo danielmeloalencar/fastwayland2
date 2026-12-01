@@ -25,6 +25,9 @@ done
 }
 
 EVIDENCE_ABS="$(cd "$EVIDENCE" && pwd)"
+# Sockets de execução anterior não têm listener: o cleanup mata o grupo
+# de processos ao sair. Sem limpeza o bind falha na reexecução.
+rm -f "$EVIDENCE_ABS/ipc.sock" "$EVIDENCE_ABS/control.sock"
 printf '{"backend":"winit","control_socket":"%s/control.sock"}\n' "$EVIDENCE_ABS" > "$EVIDENCE/config.json"
 cat > "$EVIDENCE/launch.sh" <<'EOF'
 #!/usr/bin/env bash
