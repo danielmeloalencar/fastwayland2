@@ -165,6 +165,10 @@ pub struct DrmBackend {
     /// Posições já vistas, para que um monitor reconectado volte ao seu lugar.
     output_memory: HashMap<String, (i32, i32)>,
     submitted_frames: u64,
+    /// Captura sequencial opt-in (evidência visual do Gate G1). Inerte sem
+    /// `FW_COMPOSITOR_CAPTURE_SERIES`; grava PPM por output em subdiretórios.
+    capture_series: Option<crate::capture::CaptureSeries>,
+    capture_redraws: u64,
     /// Último quadro efetivamente apresentado em VBlank. Usado para rotular
     /// os convites de frame: o número sempre corresponde a um VBlank real.
     last_vblank_frame: u64,
@@ -215,6 +219,30 @@ impl DrmBackend {
             )?;
             if rendered.is_empty {
                 return Ok(());
+            }
+            if let Some(series) = self.capture_series.as_mut() {
+                self.capture_redraws += 1;
+                let redraws = self.capture_redraws;
+                if redraws % series.every == 0 && series.captured < series.max {
+                    series.captured += 1;
+                    let path = series
+                        .directory
+                        .join(output.name())
+                        .join(series.filename(redraws));
+                    let size = output
+                        .current_mode()
+                        .map(|mode| mode.size)
+                        .unwrap_or_default();
+                    if let Err(error) = crate::capture::capture_elements(
+                        &mut self.renderer,
+                        &elements,
+                        size,
+                        [0.12, 0.75, 0.12, 1.0],
+                        &path,
+                    ) {
+                        tracing::error!(%error, output = output.name(), "falha ao capturar série DRM");
+                    }
+                }
             }
             self.submitted_frames += 1;
             let frame = self.submitted_frames;
@@ -904,6 +932,8 @@ pub fn init_drm(
             .map(|entry| (entry.name.clone(), entry.location))
             .collect(),
         submitted_frames: 0,
+        capture_series: crate::capture::CaptureSeries::from_env()?,
+        capture_redraws: 0,
         last_vblank_frame: 0,
         presented_crtcs: HashSet::new(),
         vblanks: 0,
@@ -912,6 +942,13 @@ pub fn init_drm(
         paused: false,
     })));
     data.drm_backend = Some(Rc::clone(&backend));
+    if backend
+        .borrow()
+        .as_ref()
+        .is_some_and(|entry| entry.capture_series.is_some())
+    {
+        tracing::info!("captura sequencial DRM ativa (FW_COMPOSITOR_CAPTURE_SERIES)");
+    }
 
     let device_backend = Rc::clone(&backend);
     event_loop.handle().insert_source(

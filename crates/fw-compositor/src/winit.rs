@@ -2,18 +2,16 @@ use std::{
     error::Error,
     fs::{File, OpenOptions},
     io::{BufWriter, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::Duration,
 };
 
 use smithay::{
     backend::{
-        allocator::Fourcc,
         input::ButtonState,
         renderer::{
             damage::OutputDamageTracker,
             gles::{GlesRenderer, GlesTarget},
-            ExportMem, Frame, Renderer,
         },
         winit::{self, WinitEvent},
     },
@@ -25,7 +23,11 @@ use smithay::{
     utils::{Rectangle, Transform},
 };
 
-use crate::{geometry::GeometryApplied, CalloopData, Compositor};
+use crate::{
+    capture::{capture_frame, CaptureSeries},
+    geometry::GeometryApplied,
+    CalloopData, Compositor,
+};
 
 struct Capture {
     path: PathBuf,
@@ -43,42 +45,6 @@ impl Capture {
             path: PathBuf::from(path),
             frame,
         })
-    }
-}
-
-/// Captura depuradora de uma sequência arbitrária de quadros (evidência
-/// visual de arrasto/fantasma/cantos), independente das transações de
-/// geometria. Ativada por `FW_COMPOSITOR_CAPTURE_SERIES=<diretório>`; grava um
-/// PPM a cada `FW_COMPOSITOR_CAPTURE_SERIES_EVERY` redraws (padrão 6), até
-/// `FW_COMPOSITOR_CAPTURE_SERIES_MAX` quadros (padrão 200).
-struct CaptureSeries {
-    directory: PathBuf,
-    every: u64,
-    max: u64,
-    captured: u64,
-}
-
-impl CaptureSeries {
-    fn from_env() -> Result<Option<Self>, Box<dyn Error>> {
-        let Some(directory) = std::env::var_os("FW_COMPOSITOR_CAPTURE_SERIES") else {
-            return Ok(None);
-        };
-        let directory = PathBuf::from(directory);
-        std::fs::create_dir_all(&directory)?;
-        let every = std::env::var("FW_COMPOSITOR_CAPTURE_SERIES_EVERY")
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(6);
-        let max = std::env::var("FW_COMPOSITOR_CAPTURE_SERIES_MAX")
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(200);
-        Ok(Some(Self {
-            directory,
-            every: every.max(1),
-            max,
-            captured: 0,
-        }))
     }
 }
 
@@ -229,10 +195,9 @@ pub fn init_winit(
                                                     && series.captured < series.max
                                                 {
                                                     series.captured += 1;
-                                                    let path = series.directory.join(format!(
-                                                        "series-{:04}-r{redraws}.ppm",
-                                                        series.captured
-                                                    ));
+                                                    let path = series
+                                                        .directory
+                                                        .join(series.filename(redraws));
                                                     if let Err(error) = capture_frame(
                                                         renderer,
                                                         &mut framebuffer,
@@ -340,31 +305,5 @@ fn init_pointer_test(event_loop: &mut EventLoop<CalloopData>) -> Result<(), Box<
                 TimeoutAction::Drop
             })?;
     }
-    Ok(())
-}
-
-fn capture_frame(
-    renderer: &mut GlesRenderer,
-    framebuffer: &mut GlesTarget<'_>,
-    size: smithay::utils::Size<i32, smithay::utils::Buffer>,
-    path: &Path,
-) -> Result<(), Box<dyn Error>> {
-    let mapping =
-        renderer.copy_framebuffer(framebuffer, Rectangle::from_size(size), Fourcc::Abgr8888)?;
-    let pixels = renderer.map_texture(&mapping)?;
-    let mut writer = BufWriter::new(File::create(path)?);
-    writeln!(writer, "P6\n{} {}\n255", size.w, size.h)?;
-    for row in (0..size.h).rev() {
-        let start = row as usize * size.w as usize * 4;
-        let end = start + size.w as usize * 4;
-        for pixel in pixels[start..end].chunks_exact(4) {
-            writer.write_all(&pixel[..3])?;
-        }
-    }
-    writer.flush()?;
-    let _sync = renderer
-        .render(framebuffer, (size.w, size.h).into(), Transform::Normal)?
-        .finish()?;
-    tracing::info!(path = %path.display(), "quadro capturado");
     Ok(())
 }
