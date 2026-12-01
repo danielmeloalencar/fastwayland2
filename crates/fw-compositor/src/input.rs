@@ -210,6 +210,13 @@ impl Compositor {
             },
         );
         pointer.frame(self);
+        // Soltura adiada pelo fim de um grab de arrasto: o mutex do ponteiro
+        // já foi liberado; reentrega motion+botão pelo caminho normal, com o
+        // foco recalculado sob o ponteiro (o mesmo de qualquer clique).
+        if let Some((button, location, time)) = self.pending_grab_release.take() {
+            self.pointer_motion(location, time);
+            self.pointer_button(button, ButtonState::Released, time);
+        }
     }
 }
 

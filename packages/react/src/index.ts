@@ -751,22 +751,24 @@ export const WindowLayer: (props: {
       const snapshotReady = lastStart >= 0
         && grabs.slice(0, lastStart).some((event) => event.phase === "snapshot");
       const grabbing = lastGrab?.type === "grab" && lastGrab.phase !== "end";
-      if (grabbing && !frozenGeometries.current.has(window.id)) {
+      // Só o MOVE congela/oculta o DOM (cópia congelada ghost-free). No RESIZE
+      // o shell repinta a decoração ao vivo no tamanho alvo — genérico para
+      // qualquer layout/gradiente/vidro; o compositor reescala o buffer vivo
+      // para o alvo entre commits para seguir o ponteiro sem saltos.
+      const freezing = grabbing && lastGrab?.kind === "move";
+      if (freezing && !frozenGeometries.current.has(window.id)) {
         frozenGeometries.current.set(window.id, window.geometry);
-      } else if (!grabbing) {
+      } else if (!freezing) {
         frozenGeometries.current.delete(window.id);
       }
-      // O compositor já copiou a moldura e a move sem depender do WebKit.
-      // Esconder o DOM evita que o fundo copie posições antigas da decoração
-      // (rastro) e dispensa qualquer re-layout durante o arrasto.
-      const rect = grabbing ? frozenGeometries.current.get(window.id) ?? window.geometry : window.geometry;
+      const rect = freezing ? frozenGeometries.current.get(window.id) ?? window.geometry : window.geometry;
       const style: CSSProperties = {
         position: "absolute",
         left: rect.x,
         top: rect.y,
         width: rect.width,
         height: rect.height,
-        ...((grabbing && snapshotReady)
+        ...((freezing && snapshotReady)
           || (window.minimized && frameCapturedWindows.has(window.id))
           ? { visibility: "hidden" } : {}),
       };
@@ -950,16 +952,50 @@ export const WindowButton: React.ComponentType<WindowButtonProps> = ({ action, c
   );
 };
 
-export const ResizeHandles: React.ComponentType<HTMLAttributes<HTMLDivElement> & { thickness?: number }> = ({ thickness: _thickness, ...props }) => {
+/** Geometria de cada alça dentro da moldura. Ficam sobre o buraco da superfície
+ * (ou sobre a titlebar no topo): o hit-test do compositor dá precedência a
+ * regiões de moldura `hit_only` sobre o buraco, e o WebKit recebe o ponteiro
+ * porque a alça está dentro dos limites da moldura (sem clip). */
+function resizeHandleStyle(edge: Edge, thickness: number): CSSProperties {
+  const corner = thickness * 2;
+  const base: CSSProperties = { position: "absolute", pointerEvents: "auto" };
+  switch (edge) {
+    case "top": return { ...base, top: 0, left: corner, right: corner, height: thickness, cursor: "ns-resize" };
+    case "bottom": return { ...base, bottom: 0, left: corner, right: corner, height: thickness, cursor: "ns-resize" };
+    case "left": return { ...base, left: 0, top: corner, bottom: corner, width: thickness, cursor: "ew-resize" };
+    case "right": return { ...base, right: 0, top: corner, bottom: corner, width: thickness, cursor: "ew-resize" };
+    case "top-left": return { ...base, top: 0, left: 0, width: corner, height: corner, cursor: "nwse-resize" };
+    case "top-right": return { ...base, top: 0, right: 0, width: corner, height: corner, cursor: "nesw-resize" };
+    case "bottom-left": return { ...base, bottom: 0, left: 0, width: corner, height: corner, cursor: "nesw-resize" };
+    case "bottom-right": return { ...base, bottom: 0, right: 0, width: corner, height: corner, cursor: "nwse-resize" };
+  }
+}
+
+export const ResizeHandles: React.ComponentType<HTMLAttributes<HTMLDivElement> & { thickness?: number }> = ({ thickness = 6, ...props }) => {
   const window = useWindow();
+  const output = useOutput();
   const edges: Edge[] = ["top", "bottom", "left", "right", "top-left", "top-right", "bottom-left", "bottom-right"];
   return createElement(
     "div",
-    { ...props, className: cx("fw-resize", props.className) },
+    {
+      ...props,
+      className: cx("fw-resize", props.className),
+      style: { position: "absolute", inset: 0, pointerEvents: "none", ...props.style },
+    },
     edges.map((edge) => createElement("div", {
       key: edge,
       className: `fw-resize-${edge}`,
-      onPointerDown: () => window.startResize(edge),
+      "data-fw-region": `resize:${window.id}:${edge}`,
+      "data-fw-kind": "frame",
+      "data-fw-output": output.id,
+      "data-fw-window": window.id,
+      "data-fw-hit-only": "true",
+      style: resizeHandleStyle(edge, thickness),
+      onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
+        // A alça não pode iniciar o arrasto da titlebar por baixo dela.
+        event.stopPropagation();
+        window.startResize(edge);
+      },
     })),
   );
 };

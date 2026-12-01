@@ -70,7 +70,7 @@ interface Output {
 | `TitleBar` | inicia mover ao arrastar; duplo clique = `toggleMaximize`; clique direito = `showMenu`; props `onDoubleClick`, `onContextMenu` sobrescrevem |
 | `WindowIcon`, `WindowTitle` | ícone e título da janela do contexto |
 | `WindowButton` | `action: "minimize"|"maximize"|"restore"|"fullscreen"|"close"`; executa a ação por padrão, desenha um glifo quando `children` é omitido e não repassa o `pointerdown` para o `TitleBar` (evita arrasto ao clicar) |
-| `ResizeHandles` | `thickness`; bordas/cantos que chamam `startResize` |
+| `ResizeHandles` | `thickness` (padrão 6); bordas/cantos que chamam `startResize`. Cada alça publica região de moldura `hit_only` (`resize:<janela>:<borda>`): o hit-test do compositor dá precedência a ela sobre o buraco da superfície, e a alça não é pintada |
 | `Layer` | região overlay do shell, acima das janelas. `position: "bottom"|"top"|"left"|"right"|"fill"|"center"|"overlay"`, `exclusiveZone?: number`, `keyboard?: "none"|"on-demand"|"exclusive"`, `passthrough?: boolean`. Captura ponteiro só nas caixas dos descendentes interativos; filhos podem transbordar |
 | `Overlay` | camada modal cobrindo o output: captura ponteiro, `Esc`/clique fora ⇒ `onDismiss`, teclado exclusivo enquanto montado. Props: `onDismiss`, `dim?: boolean` |
 | `Lock` | filhos renderizados **no plano de lock** (ext-session-lock) só enquanto a sessão está travada |

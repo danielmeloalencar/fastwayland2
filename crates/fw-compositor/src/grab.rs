@@ -7,7 +7,10 @@
 
 use std::time::{Duration, Instant};
 
-use fw_ipc::messages::{Edge, Event, GrabKind, GrabPhase, Point as WirePoint};
+use fw_ipc::{
+    messages::{Edge, Event, GrabKind, GrabPhase, Point as WirePoint},
+    GeometryRect,
+};
 use smithay::{
     backend::input::ButtonState,
     desktop::{Space, Window},
@@ -22,7 +25,9 @@ use smithay::{
         wayland_server::protocol::wl_surface::WlSurface,
     },
     utils::{Logical, Point, Size},
-    wayland::shell::xdg::ToplevelSurface,
+    wayland::{
+        compositor::with_states, shell::xdg::SurfaceCachedState, shell::xdg::ToplevelSurface,
+    },
 };
 
 use crate::Compositor;
@@ -124,6 +129,13 @@ impl ClientDragGrab {
         // A cópia continua na cena até o WebKit commitar a moldura visível na
         // posição final; soltá-la antes deixaria um quadro sem decoração.
         data.grab_release_pending = Some((self.window.clone(), std::time::Instant::now()));
+        // O snapshot volta à geometria viva. O resize_targets persiste até a
+        // cópia ser liberada (commit pós-release): limpá-lo aqui faria a moldura
+        // piscar de volta ao tamanho congelado antes de o DOM descongelar.
+        data.window_geometry_targets.remove(&self.window);
+        if cancelled {
+            data.resize_targets.remove(&self.window);
+        }
         data.send_snapshot();
         tracing::info!(
             window = self.window,
@@ -149,16 +161,40 @@ impl ClientDragGrab {
             GrabKind::Resize => {
                 let dx = delta.x.round() as i32;
                 let dy = delta.y.round() as i32;
-                let width = (self.start_size.w + if self.edges.0 { -dx } else { dx }).max(1);
-                let height = (self.start_size.h + if self.edges.1 { -dy } else { dy }).max(1);
+                // Respeita o tamanho mínimo do cliente: reduzir abaixo dele
+                // cortava texto/botões da barra (fragmentos esticavam no
+                // 9-slice ao re-expandir). O piso protege a decoração.
+                let min = with_states(self.toplevel.wl_surface(), |states| {
+                    states
+                        .cached_state
+                        .get::<SurfaceCachedState>()
+                        .current()
+                        .min_size
+                });
+                let width = (self.start_size.w + if self.edges.0 { -dx } else { dx })
+                    .max(min.w)
+                    .max(1);
+                let height = (self.start_size.h + if self.edges.1 { -dy } else { dy })
+                    .max(min.h)
+                    .max(1);
+                let eff_dx = if self.edges.0 {
+                    self.start_size.w - width
+                } else {
+                    width - self.start_size.w
+                };
+                let eff_dy = if self.edges.1 {
+                    self.start_size.h - height
+                } else {
+                    height - self.start_size.h
+                };
                 let location = (
                     if self.edges.0 {
-                        self.start_location.x + dx
+                        self.start_location.x + eff_dx
                     } else {
                         self.start_location.x
                     },
                     if self.edges.1 {
-                        self.start_location.y + dy
+                        self.start_location.y + eff_dy
                     } else {
                         self.start_location.y
                     },
@@ -169,6 +205,17 @@ impl ClientDragGrab {
                 self.toplevel.send_pending_configure();
                 tracing::info!(width, height, ?location, "resize de cliente aplicado");
                 data.space.map_element(window, location, false);
+                // Alvo dirigido pelo ponteiro: a moldura congelada o segue a
+                // cada quadro (sem atraso); o snapshot o publica até o commit.
+                let target = GeometryRect {
+                    x: location.0,
+                    y: location.1,
+                    width,
+                    height,
+                };
+                data.resize_targets.insert(self.window.clone(), target);
+                data.window_geometry_targets
+                    .insert(self.window.clone(), target);
             }
         }
         // A moldura já acompanha o cliente no compositor, usando o último
@@ -186,11 +233,15 @@ impl PointerGrab<Compositor> for ClientDragGrab {
     fn motion(
         &mut self,
         data: &mut Compositor,
-        handle: &mut PointerInnerHandle<'_, Compositor>,
+        _handle: &mut PointerInnerHandle<'_, Compositor>,
         _focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
-        handle.motion(data, None, event);
+        // Não limpa o foco durante o grab: o leave faria o WebKit cancelar o
+        // press ativo — o pointerup nunca chegaria ao DOM, o botão ficaria
+        // "preso" (seleção de texto no arrasto seguinte, cliques engolidos).
+        // O movimento bruto é aplicado pelo compositor; a superfície sob o
+        // ponteiro recebe motion+botão de novo na soltura (pending_grab_release).
         self.last_pointer = event.location;
         self.apply_motion(data, event.location);
         self.emit(data, GrabPhase::Move, event.location);
@@ -211,10 +262,19 @@ impl PointerGrab<Compositor> for ClientDragGrab {
         handle: &mut PointerInnerHandle<'_, Compositor>,
         event: &ButtonEvent,
     ) {
-        handle.button(data, event);
         if event.state == ButtonState::Released && event.button == self.start_data.button {
             self.finish(data, false);
-            handle.unset_grab(self, data, event.serial, event.time, true);
+            handle.unset_grab(self, data, event.serial, event.time, false);
+            // A soltura é reentregue pelo caminho normal de input logo após
+            // este callback (ver `pointer_button`): dentro do grab o foco
+            // interno foi limpo pelos motions e o botão não chegava ao
+            // WebKit/cliente — o DOM ficava com o botão "preso", selecionava
+            // texto no arrasto seguinte e engolia o próximo clique (nível 1
+            // do G1: resize após move). Reentregar aqui dentro causaria
+            // deadlock no mutex do ponteiro; por isso o adiamento.
+            data.pending_grab_release = Some((event.button, self.last_pointer, event.time));
+        } else {
+            handle.button(data, event);
         }
     }
 

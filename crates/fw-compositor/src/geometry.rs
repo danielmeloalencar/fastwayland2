@@ -239,6 +239,20 @@ impl Compositor {
                     }
                     flags.minimized = false;
                 }
+                let window_element = self
+                    .space
+                    .elements()
+                    .find(|candidate| {
+                        candidate.toplevel().is_some_and(|toplevel| {
+                            toplevel.wl_surface().id().to_string() == window
+                        })
+                    })
+                    .cloned();
+                if let Some(window_element) = window_element {
+                    // `raise()` do SDK promete trazer a janela para a frente;
+                    // sem raise_element o comando só dava foco de teclado.
+                    self.space.raise_element(&window_element, true);
+                }
                 if let Some(toplevel) = self.toplevel_for(&window) {
                     if let Some(keyboard) = self.seat.get_keyboard() {
                         keyboard.set_focus(

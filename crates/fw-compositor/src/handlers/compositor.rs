@@ -57,7 +57,34 @@ impl CompositorHandler for Compositor {
             // que o pixels correspondentes foram commitados é seguro soltar a
             // cópia usada durante o grab; fazer isso no `end` causa a piscada.
             if let Some((window_id, ended_at)) = self.grab_release_pending.clone() {
-                if ended_at.elapsed() >= std::time::Duration::from_millis(16) {
+                // Só libera a cópia quando o DOM já publicou o tamanho final
+                // (superfície commitada == geometria viva da janela). Soltar
+                // antes faria a moldura piscar de volta ao tamanho congelado.
+                let caught_up = self
+                    .space
+                    .elements()
+                    .find(|window| {
+                        window.toplevel().is_some_and(|toplevel| {
+                            toplevel.wl_surface().id().to_string() == window_id
+                        })
+                    })
+                    .and_then(|window| self.space.element_geometry(window))
+                    .map(|geometry| {
+                        self.shell_committed_regions
+                            .values()
+                            .flatten()
+                            .find(|region| {
+                                region.kind == fw_ipc::messages::ShellRegionKind::Frame
+                                    && region.window.as_deref() == Some(window_id.as_str())
+                                    && region.passthrough
+                            })
+                            .map(|region| {
+                                (region.rect.width - f64::from(geometry.size.w)).abs() < 1.0
+                            })
+                            .unwrap_or(true)
+                    })
+                    .unwrap_or(true);
+                if ended_at.elapsed() >= std::time::Duration::from_millis(16) && caught_up {
                     if self
                         .grab_shell_snapshot
                         .as_ref()
@@ -65,6 +92,7 @@ impl CompositorHandler for Compositor {
                     {
                         self.grab_shell_snapshot = None;
                     }
+                    self.resize_targets.remove(&window_id);
                     self.grab_release_pending = None;
                 }
             }
@@ -84,18 +112,19 @@ impl CompositorHandler for Compositor {
                     // Quando o cliente alcança a geometria alvo de um
                     // maximize/restore, o override do snapshot é descartado.
                     let root_id = root.id().to_string();
-                    if let Some(target) = self.window_geometry_targets.get(&root_id).copied() {
-                        if let Some(geo) = self.space.element_geometry(window) {
-                            let actual = GeometryRect {
-                                x: geo.loc.x,
-                                y: geo.loc.y,
-                                width: geo.size.w,
-                                height: geo.size.h,
-                            };
-                            if actual == target {
-                                self.window_geometry_targets.remove(&root_id);
-                            }
+                    if let Some(geo) = self.space.element_geometry(window) {
+                        let actual = GeometryRect {
+                            x: geo.loc.x,
+                            y: geo.loc.y,
+                            width: geo.size.w,
+                            height: geo.size.h,
+                        };
+                        if self.window_geometry_targets.get(&root_id) == Some(&actual) {
+                            self.window_geometry_targets.remove(&root_id);
                         }
+                        // resize_targets persiste até o fim do grab: a moldura
+                        // segue a geometria viva durante TODO o resize, não só
+                        // até o primeiro commit do cliente.
                     }
                     self.send_snapshot();
                 }

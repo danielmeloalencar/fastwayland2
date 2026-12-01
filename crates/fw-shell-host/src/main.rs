@@ -308,7 +308,7 @@ fn build_window(
         // tocar no bundle nem no código do exemplo.
         let script = webkit6::UserScript::new(
             r#"
-            ['pointerdown','click'].forEach(function (type) {
+            ['pointerdown','pointerup','click'].forEach(function (type) {
               document.addEventListener(type, function (event) {
                 var el = event.target;
                 document.title = 'fw-dom ' + type + ' ' + (el && el.tagName) + ' ' +
@@ -448,7 +448,25 @@ fn build_window(
     click.connect_pressed(|_, button, x, y| {
         tracing::debug!(button, x, y, "botão pressionado no webview");
     });
+    click.connect_released(|_, button, x, y| {
+        tracing::debug!(button, x, y, "botão solto no webview");
+    });
     web_view.add_controller(click);
+    // Eventos GDK brutos: o GestureClick cancela no leave do grab e não
+    // loga a soltura; este controlador prova se o botão chegou ao GDK.
+    let legacy = gtk::EventControllerLegacy::new();
+    legacy.connect_event(|_, event| {
+        let kind = event.event_type();
+        if matches!(
+            kind,
+            gdk::EventType::ButtonPress | gdk::EventType::ButtonRelease
+        ) {
+            let (x, y) = event.position().unwrap_or((0.0, 0.0));
+            tracing::debug!(?kind, x, y, "evento GDK bruto no webview");
+        }
+        glib::Propagation::Proceed
+    });
+    web_view.add_controller(legacy);
     let bridge_view = web_view.clone();
     if let Some(stream) = snapshot_stream {
         let last_snapshot_log = Rc::new(RefCell::new(

@@ -154,6 +154,13 @@ pub fn init_winit(
     let capture = Capture::from_env();
     let mut capture_series = CaptureSeries::from_env()?;
     let mut capture_sequence = CaptureSequence::from_env()?;
+    // Execução automatizada (harnesses): o cursor real do usuário na sessão
+    // hospedeira sobrescreve a posição injetada pelo socket de controle entre
+    // um motion e o botão. Opt-in; sem a variável o input real flui normal.
+    let ignore_real_input = std::env::var_os("FW_COMPOSITOR_IGNORE_REAL_INPUT").is_some();
+    if ignore_real_input {
+        tracing::info!("input real do aninhado ignorado (FW_COMPOSITOR_IGNORE_REAL_INPUT)");
+    }
     let mut redraws = 0_u64;
 
     event_loop
@@ -172,7 +179,11 @@ pub fn init_winit(
                         None,
                     );
                 }
-                WinitEvent::Input(event) => state.process_input_event(event),
+                WinitEvent::Input(event) => {
+                    if !ignore_real_input {
+                        state.process_input_event(event);
+                    }
+                }
                 WinitEvent::Redraw => {
                     let damage = Rectangle::from_size(backend.window_size());
                     let capture_size = (damage.size.w, damage.size.h).into();

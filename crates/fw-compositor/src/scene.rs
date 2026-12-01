@@ -33,13 +33,14 @@ use crate::Compositor;
 
 type ClientElement = WaylandSurfaceRenderElement<GlesRenderer>;
 type CroppedShellElement = CropRenderElement<ClientElement>;
-type RelocatedShellElement = RelocateRenderElement<CroppedShellElement>;
+type RelocatedShellElement = RelocateRenderElement<RescaleRenderElement<CroppedShellElement>>;
 type ShellElement = RegionRenderElement<BandedElement<RelocatedShellElement>>;
 type MirrorElement =
     RegionRenderElement<BandedElement<RelocateRenderElement<RescaleRenderElement<ClientElement>>>>;
 type GrabShellSource = MemoryRenderBufferRenderElement<GlesRenderer>;
-type GrabShellElement =
-    RegionRenderElement<BandedElement<RelocateRenderElement<CropRenderElement<GrabShellSource>>>>;
+type GrabShellElement = RegionRenderElement<
+    BandedElement<RelocateRenderElement<RescaleRenderElement<CropRenderElement<GrabShellSource>>>>,
+>;
 
 /// Um elemento desenhado por faixas horizontais, sem copiar o buffer e sem
 /// duplicar IDs no damage tracker: o renderer continua vendo um elemento.
@@ -448,16 +449,27 @@ fn shell_region_element(
     let Some(base) = base else {
         return Ok(None);
     };
-    let Some(cropped) = CropRenderElement::from_element(
-        base,
-        scale,
-        logical_rect(source).to_physical_precise_round(scale),
-    ) else {
+    let source_physical = logical_rect(source).to_physical_precise_round(scale);
+    let Some(cropped) = CropRenderElement::from_element(base, scale, source_physical) else {
         return Ok(None);
     };
     let destination_physical = logical_rect(destination).to_physical_precise_round(scale);
+    // Reescala o recorte do buffer WebKit vivo para o destino. No fluxo normal
+    // origem==destino (fator 1). No resize o destino é a geometria alvo: entre
+    // commits do WebKit o recorte estica para seguir o ponteiro; quando o shell
+    // comita o novo tamanho, origem==destino e a decoração volta nítida (ao
+    // vivo, qualquer layout/gradiente/vidro — princípio do domicile).
+    let fit = if source_physical.size.w > 0 && source_physical.size.h > 0 {
+        Scale::from((
+            f64::from(destination_physical.size.w) / f64::from(source_physical.size.w),
+            f64::from(destination_physical.size.h) / f64::from(source_physical.size.h),
+        ))
+    } else {
+        Scale::from(1.0)
+    };
+    let rescaled = RescaleRenderElement::from_element(cropped, source_physical.loc, fit);
     let relocated =
-        RelocateRenderElement::from_element(cropped, destination_physical.loc, Relocate::Absolute);
+        RelocateRenderElement::from_element(rescaled, destination_physical.loc, Relocate::Absolute);
     // Peças do próprio shell são desenhadas com o raio *por dentro* do arco:
     // fora do arco o buffer WebKit não é moldura, é o que a página deixou ver
     // atrás do canto transparente (papel de parede), e isso não pode ser
@@ -523,12 +535,45 @@ pub fn capture_grab_shell(state: &mut Compositor, renderer: &mut GlesRenderer, o
                 None,
             ))
         });
+    // Congela a origem do crop nos retângulos publicados AGORA: durante o
+    // resize o committed_regions anda com a geometria alvo, mas a cópia só
+    // tem pixels até este tamanho.
+    let published = state
+        .shell_regions
+        .get(&output.name())
+        .cloned()
+        .unwrap_or_default();
+    let frame_source = published
+        .iter()
+        .find(|region| {
+            region.kind == ShellRegionKind::Frame
+                && region.window.as_deref() == Some(window.as_str())
+                && !region.passthrough
+        })
+        .map(|region| region.rect)
+        .unwrap_or(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        });
+    let surface_source = published
+        .iter()
+        .find(|region| {
+            region.kind == ShellRegionKind::Frame
+                && region.window.as_deref() == Some(window.as_str())
+                && region.passthrough
+        })
+        .map(|region| region.rect)
+        .unwrap_or(frame_source);
     match copied {
         Ok(buffer) => {
             tracing::info!(?size, window = %window, "moldura copiada pelo compositor");
             state.grab_shell_snapshot = Some(crate::state::GrabShellSnapshot {
                 window: window.clone(),
                 buffer,
+                frame_source,
+                surface_source,
             });
             if from_grab {
                 state.send_event(Event::Grab {
@@ -584,16 +629,25 @@ fn grab_shell_region_element(
         None,
         Kind::Unspecified,
     )?;
-    let Some(cropped) = CropRenderElement::from_element(
-        base,
-        scale,
-        logical_rect(source).to_physical_precise_round(scale),
-    ) else {
+    let source_physical = logical_rect(source).to_physical_precise_round(scale);
+    let Some(cropped) = CropRenderElement::from_element(base, scale, source_physical) else {
         return Ok(None);
     };
     let destination_physical = logical_rect(destination).to_physical_precise_round(scale);
+    // Reescala o recorte para o destino. No move os tamanhos são iguais (fator
+    // 1, sem distorção); no resize só a fatia central do fundo estica — as
+    // fatias de texto/botões têm origem e destino do mesmo tamanho (fator 1).
+    let fit = if source_physical.size.w > 0 && source_physical.size.h > 0 {
+        Scale::from((
+            f64::from(destination_physical.size.w) / f64::from(source_physical.size.w),
+            f64::from(destination_physical.size.h) / f64::from(source_physical.size.h),
+        ))
+    } else {
+        Scale::from(1.0)
+    };
+    let rescaled = RescaleRenderElement::from_element(cropped, source_physical.loc, fit);
     let relocated =
-        RelocateRenderElement::from_element(cropped, destination_physical.loc, Relocate::Absolute);
+        RelocateRenderElement::from_element(rescaled, destination_physical.loc, Relocate::Absolute);
     let bands = match shell_round {
         Some((radius, mask)) if radius > 0.0 => rounded_bands(
             destination_physical,
@@ -908,23 +962,40 @@ pub fn build_elements_for_output(
             region.kind == ShellRegionKind::Frame
                 && region.window.as_deref() == Some(id.as_str())
                 && !region.passthrough
+                && !region.hit_only
         }) {
-            let Some(source_frame) = committed_regions
-                .iter()
-                .find(|candidate| candidate.id == region.id)
-            else {
-                continue;
-            };
+            let from_grab = state
+                .grab_shell_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.window == id);
+            // Durante o grab a origem do crop é a cópia congelada: usa os
+            // retângulos capturados no início, não o committed_regions (que
+            // anda com a geometria alvo do resize e amostraria preto).
+            let source_frame_rect;
+            let source_holes;
+            if from_grab {
+                let snapshot = state.grab_shell_snapshot.as_ref().unwrap();
+                source_frame_rect = snapshot.frame_source;
+                source_holes = vec![snapshot.surface_source];
+            } else {
+                let Some(source_frame) = committed_regions
+                    .iter()
+                    .find(|candidate| candidate.id == region.id)
+                else {
+                    continue;
+                };
+                source_frame_rect = source_frame.rect;
+                source_holes = committed_regions
+                    .iter()
+                    .filter(|hole| {
+                        hole.kind == ShellRegionKind::Frame
+                            && hole.window.as_deref() == Some(id.as_str())
+                            && hole.passthrough
+                    })
+                    .map(|hole| hole.rect)
+                    .collect::<Vec<_>>();
+            }
             let frame_destination = state.region_rect(region, window);
-            let source_holes = committed_regions
-                .iter()
-                .filter(|hole| {
-                    hole.kind == ShellRegionKind::Frame
-                        && hole.window.as_deref() == Some(id.as_str())
-                        && hole.passthrough
-                })
-                .map(|hole| hole.rect)
-                .collect::<Vec<_>>();
             let destination_holes = regions
                 .iter()
                 .filter(|hole| {
@@ -940,7 +1011,7 @@ pub fn build_elements_for_output(
             let source_pieces =
                 source_holes
                     .iter()
-                    .fold(vec![source_frame.rect], |pieces, hole| {
+                    .fold(vec![source_frame_rect], |pieces, hole| {
                         pieces
                             .into_iter()
                             .flat_map(|piece| subtract(piece, *hole))
@@ -973,11 +1044,10 @@ pub fn build_elements_for_output(
                     "peça de moldura montada"
                 );
                 let shell_round = (region.radius > 0.0).then_some((region.radius, corners));
-                let from_grab = state
-                    .grab_shell_snapshot
-                    .as_ref()
-                    .is_some_and(|snapshot| snapshot.window == id);
                 if from_grab {
+                    // Move: cópia congelada realocada para o alvo (ghost-free).
+                    // O resize não chega aqui (sem cópia): usa o caminho ao vivo
+                    // abaixo, com o buffer WebKit reescalado para o alvo.
                     if let Some(element) = grab_shell_region_element(
                         state,
                         renderer,
@@ -1014,27 +1084,84 @@ pub fn build_elements_for_output(
                 && region.passthrough
         });
         if let (Some(frame), Some(surface)) = (frame, surface) {
-            let client_rect = Rectangle::new(
-                render_location,
-                window.geometry().size.to_physical_precise_round(scale),
-            );
-            let bands = rounded_bands(
-                client_rect,
-                (frame.radius * scale.x).round() as i32,
-                client_corner_mask(frame.rect, surface.rect),
-                false,
-            );
-            elements.extend(
-                window
-                    .render_elements::<ClientElement>(renderer, render_location, scale, 1.0)
-                    .into_iter()
-                    .map(|inner| BandedElement {
-                        inner,
-                        scale,
-                        bands: bands.clone(),
-                    })
-                    .map(FwRenderElement::RoundedClient),
-            );
+            let corner_mask = client_corner_mask(frame.rect, surface.rect);
+            let radius_px = (frame.radius * scale.x).round() as i32;
+            if let Some(target) = state.resize_targets.get(&id).copied() {
+                // Durante o resize o cliente é reescalado para a geometria alvo
+                // (a mesma da moldura), alinhando os dois sem overshoot: a
+                // moldura segue o ponteiro e o cliente commitado atrasaria uns
+                // pixels. O conteúdo estica só durante o arrasto; no release o
+                // alvo some e o cliente volta ao tamanho commitado, nítido.
+                let committed = window.geometry().size;
+                let fit = Scale::from((
+                    f64::from(target.width) / f64::from(committed.w.max(1)),
+                    f64::from(target.height) / f64::from(committed.h.max(1)),
+                ));
+                let target_loc: Point<i32, Physical> = (
+                    (f64::from(target.x) * scale.x).round() as i32,
+                    (f64::from(target.y) * scale.y).round() as i32,
+                )
+                    .into();
+                let target_size: Size<i32, Physical> = (
+                    (f64::from(target.width) * scale.x).round() as i32,
+                    (f64::from(target.height) * scale.y).round() as i32,
+                )
+                    .into();
+                let offset = target_loc - render_location;
+                let bands = rounded_bands(
+                    Rectangle::new(target_loc, target_size),
+                    radius_px,
+                    corner_mask,
+                    false,
+                );
+                elements.extend(
+                    window
+                        .render_elements::<ClientElement>(renderer, render_location, scale, 1.0)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, element)| {
+                            let rescaled =
+                                RescaleRenderElement::from_element(element, render_location, fit);
+                            let inner = RelocateRenderElement::from_element(
+                                rescaled,
+                                offset,
+                                Relocate::Relative,
+                            );
+                            let element_key = format!("{output_name}:{id}:resize-client:{index}");
+                            used_keys.insert(element_key.clone());
+                            let element_id = state
+                                .shell_region_ids
+                                .entry(element_key)
+                                .or_insert_with(Id::new)
+                                .clone();
+                            FwRenderElement::Mirror(RegionRenderElement {
+                                id: element_id,
+                                inner: BandedElement {
+                                    inner,
+                                    scale,
+                                    bands: bands.clone(),
+                                },
+                            })
+                        }),
+                );
+            } else {
+                let client_rect = Rectangle::new(
+                    render_location,
+                    window.geometry().size.to_physical_precise_round(scale),
+                );
+                let bands = rounded_bands(client_rect, radius_px, corner_mask, false);
+                elements.extend(
+                    window
+                        .render_elements::<ClientElement>(renderer, render_location, scale, 1.0)
+                        .into_iter()
+                        .map(|inner| BandedElement {
+                            inner,
+                            scale,
+                            bands: bands.clone(),
+                        })
+                        .map(FwRenderElement::RoundedClient),
+                );
+            }
         } else {
             elements.extend(window.render_elements::<FwRenderElement>(
                 renderer,

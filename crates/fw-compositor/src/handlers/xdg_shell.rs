@@ -142,6 +142,7 @@ impl XdgShellHandler for Compositor {
         self.surface_decorations.remove(&id);
         self.restore_geometry.remove(&id);
         self.window_geometry_targets.remove(&id);
+        self.resize_targets.remove(&id);
         if self.spike_last_mapped.as_ref() == Some(wl_surface) {
             self.spike_last_mapped = None;
         }
@@ -457,7 +458,12 @@ impl Compositor {
             element_geometry.loc,
             geometry.size,
         );
-        pointer.set_grab(self, grab, serial, Focus::Clear);
+        // Focus::Keep mantém a superfície de origem durante o grab: com
+        // Focus::Clear a soltura do botão era consumida pelo grab e nunca
+        // chegava ao WebKit/cliente — o DOM ficava com o botão "preso" e
+        // engolia o próximo clique (observado no nível 1 do G1: resize após
+        // move). Os motions continuam isolados pelo grab (handle.motion None).
+        pointer.set_grab(self, grab, serial, Focus::Keep);
         self.grab_capture_pending = Some((window_id.clone(), true));
         self.grab_shell_snapshot = None;
         self.grab_release_pending = None;
@@ -552,8 +558,13 @@ impl Compositor {
             element_geometry.loc,
             window.geometry().size,
         );
-        pointer.set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Clear);
-        self.grab_capture_pending = Some((window_id.to_owned(), true));
+        // Mesmo contrato do grab do cliente: a soltura precisa chegar ao
+        // WebKit para o DOM não ficar com o botão preso após o arrasto.
+        pointer.set_grab(self, grab, SERIAL_COUNTER.next_serial(), Focus::Keep);
+        // Só o MOVE usa a cópia congelada (ghost-free). O RESIZE repinta a
+        // decoração ao vivo do buffer WebKit, reescalada para o alvo entre
+        // commits (genérico para qualquer layout/fundo, segue o ponteiro).
+        self.grab_capture_pending = (kind == GrabKind::Move).then(|| (window_id.to_owned(), true));
         self.grab_shell_snapshot = None;
         self.grab_release_pending = None;
         self.minimize_pending = None;

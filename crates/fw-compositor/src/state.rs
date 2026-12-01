@@ -44,6 +44,12 @@ use crate::{
 pub(crate) struct GrabShellSnapshot {
     pub window: String,
     pub buffer: MemoryRenderBuffer,
+    /// Retângulos publicados (moldura e buraco da superfície) no instante da
+    /// cópia. A origem do crop durante o grab TEM de ser congelada aqui: o
+    /// `committed_regions` acompanha a geometria alvo do resize, mas a cópia
+    /// só tem pixels até o tamanho original — usá-lo amostraria preto.
+    pub frame_source: Rect,
+    pub surface_source: Rect,
 }
 
 pub struct Compositor {
@@ -78,6 +84,9 @@ pub struct Compositor {
     pub grab_shell_snapshot: Option<GrabShellSnapshot>,
     /// Fim do grab aguardando o commit que torna a moldura do DOM visível.
     pub grab_release_pending: Option<(String, std::time::Instant)>,
+    /// Soltura de botão adiada pelo fim de um grab de arrasto: reentregue
+    /// pelo caminho normal de input assim que o mutex do ponteiro é liberado.
+    pub pending_grab_release: Option<(u32, Point<f64, Logical>, u32)>,
     /// Minimize aguardando o commit em que o DOM já escondeu a moldura.
     pub minimize_pending: Option<(String, std::time::Instant)>,
     /// Geometria alvo publicada no snapshot enquanto o cliente ainda não
@@ -85,6 +94,10 @@ pub struct Compositor {
     /// do commit do buffer). Sem isso o shell recebe posição nova com tamanho
     /// antigo e a moldura fica com tamanho errado até outro evento.
     pub window_geometry_targets: HashMap<String, GeometryRect>,
+    /// Geometria alvo (dirigida pelo ponteiro) de um resize em curso. A cópia
+    /// congelada da moldura é realocada para este alvo a cada quadro, seguindo
+    /// o ponteiro sem atraso; o 9-slice mantém texto/botões em tamanho natural.
+    pub resize_targets: HashMap<String, GeometryRect>,
     pub decoration_policy: DecorationPolicy,
     /// Conexões IPC ativas para envio de snapshot/patch ao host.
     pub ipc_clients: Vec<Arc<fw_ipc::Seqpacket>>,
@@ -172,8 +185,10 @@ impl Compositor {
             grab_capture_pending: None,
             grab_shell_snapshot: None,
             grab_release_pending: None,
+            pending_grab_release: None,
             minimize_pending: None,
             window_geometry_targets: HashMap::new(),
+            resize_targets: HashMap::new(),
             decoration_policy: config.decorations,
             ipc_clients: Vec::new(),
             surface_decorations: HashMap::new(),
@@ -388,6 +403,14 @@ impl Compositor {
             width: current.size.w,
             height: current.size.h,
         };
+        // Resize em curso: a moldura e o buraco seguem a geometria ALVO dirigida
+        // pelo ponteiro (não a commitada pelo cliente, que atrasa). A cópia
+        // congelada realocada para o alvo segue o ponteiro sem atraso/saltos.
+        if let Some(target) = self.resize_targets.get(&id).copied() {
+            if let Some(rect) = self.resize_region_rect(region, window, &id, target) {
+                return rect;
+            }
+        }
         // Molduras (frame e o buraco passthrough da superfície) são ancoradas
         // na geometria real da janela neste quadro: o retângulo publicado só
         // define o respiro (frame − surface). Publicações intermediárias com
@@ -413,6 +436,55 @@ impl Compositor {
             return rect;
         };
         move_region_with_window(rect, base, current)
+    }
+
+    /// Destino de uma região durante o resize, a partir da geometria alvo e
+    /// do respiro publicado (frame − superfície). O buraco da superfície vira
+    /// o retângulo alvo do cliente; a moldura cresce pelo respiro em volta.
+    fn resize_region_rect(
+        &self,
+        region: &ShellRegion,
+        window: &Window,
+        id: &str,
+        target: GeometryRect,
+    ) -> Option<Rect> {
+        let output = self.window_output_id(window);
+        let regions = self.shell_regions.get(&output)?;
+        let frame = regions
+            .iter()
+            .find(|candidate| {
+                candidate.kind == ShellRegionKind::Frame
+                    && candidate.window.as_deref() == Some(id)
+                    && !candidate.passthrough
+            })?
+            .rect;
+        let surface = regions
+            .iter()
+            .find(|candidate| {
+                candidate.kind == ShellRegionKind::Frame
+                    && candidate.window.as_deref() == Some(id)
+                    && candidate.passthrough
+            })?
+            .rect;
+        let left = surface.x - frame.x;
+        let top = surface.y - frame.y;
+        let right = (frame.x + frame.width) - (surface.x + surface.width);
+        let bottom = (frame.y + frame.height) - (surface.y + surface.height);
+        if region.passthrough {
+            Some(Rect {
+                x: f64::from(target.x),
+                y: f64::from(target.y),
+                width: f64::from(target.width),
+                height: f64::from(target.height),
+            })
+        } else {
+            Some(Rect {
+                x: f64::from(target.x) - left,
+                y: f64::from(target.y) - top,
+                width: f64::from(target.width) + left + right,
+                height: f64::from(target.height) + top + bottom,
+            })
+        }
     }
 
     /// Espessura da decoração medida pelo DOM: (esquerda, topo, direita, base).
@@ -503,6 +575,13 @@ impl Compositor {
                     let frame = self.region_rect(region, window);
                     if !rect_contains(frame, local) {
                         continue;
+                    }
+                    // Alças de resize (hit_only) ficam sobre o buraco da
+                    // superfície e vencem o passthrough: são input da moldura,
+                    // não pintura. Sem isso o clique cairia no cliente e o
+                    // redimensionamento SSD nunca chegaria ao shell.
+                    if region.hit_only {
+                        return self.shell_focus(&output_name, output_loc);
                     }
                     let in_client_hole = regions.iter().any(|hole| {
                         hole.kind == ShellRegionKind::Frame
