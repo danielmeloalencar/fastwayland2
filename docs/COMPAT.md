@@ -62,7 +62,10 @@ Evidência: `target/m1-11/g1-nested-driverfix4/result.txt` (harness `tests/hardw
 Aceite visual do encolhimento SSD (2026-12-01, sessão `target/m1-11/interactive-resize/`, kate + foot): sem rastro, flicker ou borrado; o compositor captura a página sem a moldura e usa como fundo limpo nas faixas expostas. Aceite visual do nível 1 CSD (2026-12-01, sessão `target/m1-11/interactive-csd/`, evince + Chrome): **move, resize e fechar perfeitos**. Os `resize=fail` anteriores do harness eram falsos negativos de preparação da janela (alça fora do output, serial de geometria duplicado); corrigido o harness, a matriz automática também ficou verde nas 4 classes (`target/m1-11/g1-nested-harnessfix/result.txt`: `matriz_nested=ok`, `fail=0`). A evidência do gate em hardware real está na seção abaixo.
 
 ## Gate G1 (M1-11) — hardware real (DRM/TTY)
-Evidência: `target/m1-11/g1-tty/20261201T224234Z-170065/` (`result.txt` com `fail=0`, `matrix.txt`, `runner-output.log`, PPMs em `captures/`, snapshots pré/pós-crash). Comando na TTY física: `FW_G1_WATCHDOG_SECONDS=900 FW_G1_TTY_FULL=1 tests/hardware/m1-11-g1-tty.sh 2`, com o hotplug do cabo executado pelo usuário. Input dirigido pelo socket de controle sobre o seat físico (libinput), estado lido pelo IPC de geometria.
+Evidência: duas execuções do mesmo runner em TTY/DRM com libseat logind, cada uma com `result.txt`, `matrix.txt`, `runner-output.log`, PPMs em `captures/` e snapshots pré/pós-crash:
+- `target/m1-11/g1-tty/20261201T224234Z-170065/` (19:42–19:46) — `fail=0`, hotplug físico executado pelo usuário.
+- `target/m1-11/g1-tty/20261201T230733Z-197732/` (20:07–20:10) — repete outputs/scanouts/crash/matriz e **confirma a correção dos destinos IPC mortos** (`ipc_limpo=ok`, `ipc_send_falhas=0`); nesta rodada o cabo não foi mexido (`hotplug=not_tested`, por isso `fail=1`) e a janela de captura se esgotou em 48 s (`capturas_durante_matriz=0`).
+Comando na TTY física: `FW_G1_WATCHDOG_SECONDS=900 FW_G1_TTY_FULL=1 tests/hardware/m1-11-g1-tty.sh 2`, com o hotplug do cabo executado pelo usuário. Input dirigido pelo socket de controle sobre o seat físico (libinput), estado lido pelo IPC de geometria.
 
 | Classe | Abrir | Mover | Redimensionar | Fechar |
 |---|---|---|---|---|
@@ -71,19 +74,19 @@ Evidência: `target/m1-11/g1-tty/20261201T224234Z-170065/` (`result.txt` com `fa
 | GTK3 · evince (CSD) | ok | ok | ok | ok |
 | Chrome (CSD) | ok | ok | ok | ok |
 
-Grabs registrados pelo compositor durante a matriz (não por log de shell): `kind=Move` e `kind=Resize edge=BottomRight` com fases `Start/Snapshot/Move/End` — o handshake do fundo limpo (`Snapshot`→`Resume`) rodou no DRM. `kill_fallback=0` (nenhuma classe precisou de `SIGTERM`).
+A matriz está verde nas 4 classes **nas duas execuções** (`matrix.txt` em cada uma), com `kill_fallback=0` (nenhuma classe precisou de `SIGTERM`) e stderr dos drivers vazio. Grabs registrados pelo compositor durante a matriz (não por log de shell): `kind=Move` e `kind=Resize edge=BottomRight` com fases `Start/Snapshot/Move/End` — o handshake do fundo limpo (`Snapshot`→`Resume`) rodou no DRM.
 
-Hardware comprovado nesta execução:
-- `outputs_reais=ok` — 2 outputs com nome de conector real: DP-3 em `(0,0)` e HDMI-A-1 em `(1920,0)`, 1920×1080 cada.
-- `hotplug=ok` — cabo do segundo monitor desconectado e reconectado com janelas abertas (`output removido no hotplug` → `fw-shell-host encerrado: output removido` → `output adicionado no hotplug` → host recriado). Pendeência da M1-09 encerrada aqui.
-- `scanouts=2` + `host_por_output=ok` — 2 CRTCs apresentando simultaneamente e exatamente 1 `fw-shell-host` por output.
-- `host_crash_restart=ok` — `kill -KILL` num host: supervisor reiniciou em `host_restart_ms=451` (< 2 s) e `clientes_preservados=ok` (4 janelas no snapshot antes e depois do kill). Na saída, `estado KMS anterior restaurado explicitamente via CRTC/framebuffer` e os 2 CRTCs restaurados.
-- `captura_drm=ok` — 200 PPMs de readback de quadros composicionados, em subdiretórios por output (DP-3 e HDMI-A-1).
+Hardware comprovado (execução das 19:42, e o que se repetiu às 20:07):
+- `outputs_reais=ok` — 2 outputs com nome de conector real: DP-3 em `(0,0)` e HDMI-A-1 em `(1920,0)`, 1920×1080 cada. Nas duas execuções.
+- `hotplug=ok` (19:42) — cabo do segundo monitor desconectado e reconectado com janelas abertas (`fw_compositor::drm: output removido no hotplug` → host do output encerrado → `output adicionado no hotplug` → host recriado). Pendeência da M1-09 encerrada aqui. Não repetido às 20:07 (nenhum evento udev no log daquela sessão).
+- `scanouts=2` + `host_por_output=ok` — 2 CRTCs apresentando simultaneamente e exatamente 1 `fw-shell-host` por output. Nas duas execuções.
+- `host_crash_restart=ok` — `kill -KILL` num host: supervisor reiniciou em 451 ms (19:42) e 448 ms (20:07), ambos < 2 s, com `clientes_preservados=ok` (4 janelas no snapshot antes e depois do kill). Na saída, `estado KMS anterior restaurado explicitamente via CRTC/framebuffer` e os 2 CRTCs restaurados.
+- `captura_drm=ok` — 200 PPMs de readback de quadros composicionados em cada execução, em subdiretórios por output (DP-3 e HDMI-A-1).
 
 Pendências registradas no fechamento do gate:
 - **Menu de janela em GTK4/Chrome**: `–` não testado (o menu é do cliente; a matriz do gate é nível 1 — abrir/mover/redimensionar/fechar).
-- **Arrasto sobreposto dentro dos PPMs**: nesta execução a janela de captura padrão (`every=6, max=200`) fechou aos ~50 s, durante o hotplug, antes da matriz — os PPMs provam a composição DRM lida de volta nos dois outputs, mas não contêm quadros dos arrastos. O runner agora amplía a janela (`EVERY=40, MAX=200` ≈ 8000 redraws) e marca `capturas_ppm_total`/`capturas_durante_matriz`; a correção visual do arrasto (cópia da página + `GrabShell`, fundo limpo no resize) permanece aceita no aninhado (M1-12/M1-13) e é o mesmo caminho de `scene.rs` nos dois backends.
-- **Destinos IPC mortos**: a mesma execução expôs que conexões caídas ficavam no `Vec` de destinos do compositor (203 conexões aceitas, 196 removidas do loop, 2 hosts mortos) → 38.987 avisos de `Broken pipe` e fd vazado por host morto. Corrigido em `crates/fw-compositor/src/geometry.rs` (`forget_ipc_client` no EOF/erro da leitura + teste de `drop_client`); o runner passou a marcar `ipc_send_falhas`/`ipc_limpo`. A confirmação desse marcador exige uma nova execução em TTY.
+- **Arrasto sobreposto dentro dos PPMs**: nas duas execuções a janela de captura se esgotou antes da matriz (medido: `EVERY=40, MAX=200` fechou em 48 s, ~167 redraws/s, ainda na espera do hotplug). O runner agora pede `EVERY=150, MAX=260` ≈ 39000 redraws (> a sessão inteira, ~28000) e marca `capturas_ppm_total`/`capturas_durante_matriz`; a verificação exige uma execução com essa janela. A correção visual do arrasto (cópia da página + `GrabShell`, fundo limpo no resize) permanece aceita no aninhado (M1-12/M1-13) e é o mesmo caminho de `scene.rs` nos dois backends.
+- **Destinos IPC mortos**: a execução das 19:42 expôs que conexões caídas ficavam no `Vec` de destinos do compositor (203 conexões aceitas, 196 removidas do loop, 2 hosts mortos) → 38.987 avisos de `Broken pipe` e fd vazado por host morto. Corrigido em `crates/fw-compositor/src/geometry.rs` (`forget_ipc_client` no EOF/erro da leitura + teste de `drop_client`) e **confirmado na execução das 20:07: `ipc_send_falhas=0`, `ipc_limpo=ok`**.
 
 ## Casos de borda obrigatórios
 ## Backend DRM/KMS (M1-09)

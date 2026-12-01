@@ -200,8 +200,8 @@ setsid env \
   LIBSEAT_BACKEND="${FW_DRM_LIBSEAT_BACKEND:-logind}" \
   FW_CSD_SPIKE=1 \
   FW_COMPOSITOR_CAPTURE_SERIES="$EVIDENCE/captures" \
-  FW_COMPOSITOR_CAPTURE_SERIES_EVERY=40 \
-  FW_COMPOSITOR_CAPTURE_SERIES_MAX=200 \
+  FW_COMPOSITOR_CAPTURE_SERIES_EVERY=150 \
+  FW_COMPOSITOR_CAPTURE_SERIES_MAX=260 \
   FW_EVIDENCE_DIR="$EVIDENCE" FW_SHELL_HOST_BIN="$HOST" \
   FW_SHELL_BUNDLE="$BUNDLE" \
   FW_COMPOSITOR_IPC_SOCKET="$IPC_SOCK" \
@@ -266,11 +266,21 @@ fi
 
 # --- hotplug físico com janelas abertas --------------------------------------
 echo "FASE 2/4 HOTPLUG: desplugue e replugue o cabo do segundo monitor agora (${HOTPLUG_TIMEOUT}s)."
+# Espera vigilante em vez de contagem às cegas: detecta o hotplug no instante em
+# que ele aparece no log (e diz o que já foi visto), para a fase não expirar por
+# segundos de antecedência quando o cabo é mexido rápido.
 left="$HOTPLUG_TIMEOUT"
 while [[ "$left" -gt 0 ]]; do
-  step=10
-  [[ "$left" -lt 10 ]] && step="$left"
-  echo "  aguardando hotplug... ${left}s restantes (não saia: vêm depois crash do host e matriz)"
+  python3 "$ROOT/scripts/lib/m1_11_tty.py" markers "$EVIDENCE/compositor-plain.log" \
+    > "$EVIDENCE/markers-hotplug.txt" 2>/dev/null || true
+  if grep -q '^hotplug=ok$' "$EVIDENCE/markers-hotplug.txt"; then
+    echo "  hotplug detectado: conector removido e adicionado com janelas abertas."
+    break
+  fi
+  seen="$(grep -o 'hotplug_removed=[0-9]*\|hotplug_added=[0-9]*' "$EVIDENCE/markers-hotplug.txt" 2>/dev/null | tr '\n' ' ')"
+  echo "  aguardando hotplug... ${left}s restantes (${seen:-nenhum evento; desplugue e replugue o cabo}) — não saia: vêm depois crash do host e matriz"
+  step=5
+  [[ "$left" -lt 5 ]] && step="$left"
   sleep "$step"
   left=$((left - step))
 done
@@ -295,12 +305,13 @@ else
 fi
 
 # --- captura sequencial em DRM ------------------------------------------------
-# Janela da captura: `EVERY=40, MAX=200` cobre ~8000 redraws (~5 min na prática).
-# Com os padrões (every=6, max=200) a janela fechava nos primeiros segundos da
-# sessão, antes do hotplug/crash/matriz — a execução de 2026-12-01 capturou 200
-# quadros composicionados mas nenhum arrasto.
+# Janela da captura medida na execução real: com `EVERY=40, MAX=200` os 200
+# quadros se esgotaram em 48 s (redraw nº 8000 ≈ 167 redraws/s), ainda durante a
+# espera do hotplug — a matriz ficou fora dos PPMs. `EVERY=150, MAX=260` cobre
+# ~39000 redraws, mais que a sessão inteira (~168 s ≈ 28000 redraws), com ~1,6 GB.
 captures="$(find "$EVIDENCE/captures" -name '*.ppm' | wc -l)"
 mark "capturas_ppm=$captures"
+mark "captura_janela=every=150,max=260"
 if [[ "$captures" -gt 0 ]]; then
   mark "captura_drm=ok"
 else
