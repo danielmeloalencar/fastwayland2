@@ -55,11 +55,11 @@ Evidência: `target/m1-11/g1-nested/result.txt` (harness `tests/hardware/m1-11-g
 | Classe | Abrir | Mover | Redimensionar | Fechar |
 |---|---|---|---|---|
 | GTK4 · gnome-text-editor (CSD) | ok | ok | ok | ok |
-| GTK3 · evince (CSD) | ok | ok | **fail** | ok |
+| GTK3 · evince (CSD) | ok | ok | ok (manual; harness marca `fail`) | ok |
 | Qt6 · kate (SSD) | ok | ok | ok | ok |
-| Chrome (CSD) | ok | ok | **fail** | ok |
+| Chrome (CSD) | ok | ok | ok (manual; harness marca `fail`) | ok |
 
-Aceite visual do encolhimento SSD (2026-12-01, sessão `target/m1-11/interactive-resize/`, kate + foot): sem rastro, flicker ou borrado; o compositor captura a página sem a moldura e usa como fundo limpo nas faixas expostas. As falhas de resize em GTK3/Chrome e os itens de hardware real do gate (hotplug físico, 2 CRTCs, crash do host em DRM, captura sequencial em DRM) continuam abertos — o gate não está fechado.
+Aceite visual do encolhimento SSD (2026-12-01, sessão `target/m1-11/interactive-resize/`, kate + foot): sem rastro, flicker ou borrado; o compositor captura a página sem a moldura e usa como fundo limpo nas faixas expostas. Aceite visual do nível 1 CSD (2026-12-01, sessão `target/m1-11/interactive-csd/`, evince + Chrome): **move, resize e fechar perfeitos** — o `resize=fail` do harness nesses dois é falso negativo a investigar no próprio harness. Itens de hardware real do gate (hotplug físico, 2 CRTCs, crash do host em DRM, captura sequencial em DRM) continuam abertos — o gate não está fechado.
 
 ## Casos de borda obrigatórios
 ## Backend DRM/KMS (M1-09)
