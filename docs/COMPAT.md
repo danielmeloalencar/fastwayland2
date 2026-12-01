@@ -49,6 +49,18 @@ Evidência: `target/m0-09/nautilus-diagnostic/` (`nautilus.log`, `compositor-pla
 
 **Limitações do spike:** cada janela é mapeada no mesmo output e se sobrepõe; a injeção de ponteiro atingiu a janela no topo (evince/Chrome), então move/menu só foram comprovados nela — ausência nos demais não significa falha do toolkit. O `WAYLAND_DEBUG` do kate não produziu saída, então atributos lidos somente do cliente (geometria, arrays de estados) ficaram sem evidência para Qt. Os valores de geometria são os argumentos brutos de `set_window_geometry` (origem da geometria dentro do buffer); insets exatos por toolkit exigem correlação com o tamanho do buffer e ficam para M1-07. Nenhum teste de XWayland, HiDPI, DnD, IME ou snap foi feito aqui.
 
+## Gate G1 (M1-11) — matriz nível 1 aninhada
+Evidência: `target/m1-11/g1-nested/result.txt` (harness `tests/hardware/m1-11-g1.sh`, winit, apps reais). Cada classe roda em sessão própria; resultado honesto por operação (`ok`/`fail`/`kill_fallback`).
+
+| Classe | Abrir | Mover | Redimensionar | Fechar |
+|---|---|---|---|---|
+| GTK4 · gnome-text-editor (CSD) | ok | ok | ok | ok |
+| GTK3 · evince (CSD) | ok | ok | **fail** | ok |
+| Qt6 · kate (SSD) | ok | ok | ok | ok |
+| Chrome (CSD) | ok | ok | **fail** | ok |
+
+Aceite visual do encolhimento SSD (2026-12-01, sessão `target/m1-11/interactive-resize/`, kate + foot): sem rastro, flicker ou borrado; o compositor captura a página sem a moldura e usa como fundo limpo nas faixas expostas. As falhas de resize em GTK3/Chrome e os itens de hardware real do gate (hotplug físico, 2 CRTCs, crash do host em DRM, captura sequencial em DRM) continuam abertos — o gate não está fechado.
+
 ## Casos de borda obrigatórios
 ## Backend DRM/KMS (M1-09)
 Evidência real: `target/m0-08-tty/20261129T184519Z-402789/m0-08-drm-tty/result.txt` com `drm_tty=ok`, três sessões consecutivas (`emergency_shortcut=ok`, `ssh_remote_stop=ok_sem_watchdog`, `watchdog=disparo_e_restauração_comprovados`), `ssh_scanout_events=2` (HDMI-A-1 e DP-3 apresentando simultaneamente), `session_stability=ok` e `vt_restore=ok origin=final`. Backend libseat logind; sem `EACCES` de modeset e sem Drop atômico inesperado no teardown.

@@ -1,6 +1,6 @@
 # STATUS (gerado por `python3 scripts/status.py` — não editar à mão)
 
-Atualizado: 2026-11-30  ·  Feito: 24/89
+Atualizado: 2026-12-01  ·  Feito: 24/89
 
 ## Próximas tarefas disponíveis (deps satisfeitas)
 - **M2-11** · `Window.Preview` e `WindowLayer scale` (mirror holes) [C][S]
