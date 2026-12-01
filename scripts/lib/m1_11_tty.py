@@ -9,9 +9,13 @@ mocks (nenhum hardware é tocado fora da TTY física).
 Uso:
   m1_11_tty.py outputs <snapshot.json>      # count/names/real do layout
   m1_11_tty.py markers <compositor.log>     # scanouts/hosts/hotplug no log
+  m1_11_tty.py host-pids <binário>          # PIDs do shell-host lidos de /proc
+  m1_11_tty.py windows <snapshot.json>      # janelas de clientes no snapshot
+  m1_11_tty.py matrix <matrix.txt>          # classes/matriz a partir das linhas
   m1_11_tty.py ms <inicio_ns> <fim_ns>      # latência em milissegundos
 """
 import json
+import os
 import re
 import sys
 
@@ -19,6 +23,13 @@ import sys
 # placeholder "output-0". O gate exige o nome real (DP-3, HDMI-A-1, eDP-1...).
 FAKE_OUTPUT_NAMES = {"winit", "output-0", "Virtual"}
 CONNECTOR_RE = re.compile(r"^(?:DP|HDMI|DVI|VGA|eDP|LVDS|DSI|USB-C|Virtual)-?[A-Za-z0-9-]*$")
+
+# Processos que apenas lançam outra coisa (ou a própria ferramenta de medida):
+# nunca são o shell-host supervisionado, mas carregam o caminho no cmdline.
+LAUNCH_WRAPPERS = {
+    "sh", "bash", "dash", "zsh", "fish", "python", "python3", "env", "setsid",
+    "sudo", "timeout", "dbus-run-session",
+}
 
 
 def output_report(snapshot: dict) -> dict:
@@ -71,6 +82,88 @@ def hotplug_status(report: dict) -> str:
     return "not_tested"
 
 
+def proc_entries(root: str = "/proc") -> list:
+    """`(pid, argv)` dos processos vivos. O runner lê o PID do host aqui em vez
+    de `pgrep -f`: na sessão real de 2026-12-01 o pgrep não encontrou nenhum
+    host vivo e o gate marcou `host_crash_restart=not_tested` falsamente."""
+    entries = []
+    for name in os.listdir(root):
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(root, name, "cmdline"), "rb") as handle:
+                raw = handle.read()
+        except OSError:
+            continue
+        argv = [part.decode("utf-8", "replace") for part in raw.split(b"\0") if part]
+        entries.append((int(name), argv))
+    return entries
+
+
+def host_pids(entries: list, binary: str, exclude: set | None = None) -> list:
+    """PIDs executando o binário do shell-host. Aceita o caminho absoluto no
+    argv[0] (caso do supervisor) e também só o nome do binário, porque
+    `FW_SHELL_HOST_BIN` pode ser relativo quando o compositor é iniciado de
+    outro diretório.
+
+    Intermediários são ignorados de propósito: o próprio `python3 ... host-pids
+    <binário>` e o `env` do compositor contêm o caminho no cmdline e seriam
+    contados como hosts (é exatamente o tipo de falso positivo que o `pgrep -f`
+    produziu). `exclude` remove o processo que consulta e seu pai."""
+    skip = exclude or set()
+    base = os.path.basename(binary)
+    pids = []
+    for pid, argv in entries:
+        if pid in skip or not argv:
+            continue
+        if os.path.basename(argv[0]) in LAUNCH_WRAPPERS:
+            continue
+        if binary in " ".join(argv) or os.path.basename(argv[0]) == base:
+            pids.append(pid)
+    return sorted(pids)
+
+
+def window_count(snapshot: dict) -> int:
+    """Janelas no snapshot. Usado para provar que matar o shell-host não
+    encerra nem desmapeia nenhum cliente."""
+    return len(snapshot.get("windows", [])) if snapshot else 0
+
+
+# Operações da matriz COMPAT nível 1.
+MATRIX_OPS = ("open", "move", "resize", "close")
+
+
+def parse_matrix(lines: list) -> dict:
+    """Linhas `<classe> open=.. move=.. resize=.. close=..`. Uma classe sem
+    saída do driver é `error` — o ensaio não pode virar `ok` silencioso quando
+    o processo do driver morre (compositor encerrado, socket morto)."""
+    classes = {}
+    fallback = 0
+    status = "ok"
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        clazz, _, rest = line.partition(" ")
+        fields = {}
+        for part in rest.split():
+            key, _, value = part.partition("=")
+            if key:
+                fields[key] = value
+        classes[clazz] = fields
+        if not rest.strip():
+            status = "error"
+            continue
+        values = [fields.get(op, "") for op in MATRIX_OPS]
+        if any(value == "kill_fallback" for value in values):
+            fallback += 1
+        if any(value not in ("ok", "kill_fallback") for value in values):
+            status = "fail"
+    if not classes:
+        status = "error"
+    return {"classes": len(classes), "matriz": status, "kill_fallback_classes": fallback}
+
+
 def elapsed_ms(start_ns: int, end_ns: int) -> int:
     return int(round((end_ns - start_ns) / 1_000_000))
 
@@ -95,6 +188,22 @@ def main(argv: list) -> int:
         report = markers(log_text(argv[2]))
         _emit(report)
         print(f"hotplug={hotplug_status(report)}")
+        return 0
+    if mode == "host-pids" and len(argv) == 3:
+        for pid in host_pids(proc_entries(), argv[2], {os.getpid(), os.getppid()}):
+            print(pid)
+        return 0
+    if mode == "windows" and len(argv) == 3:
+        try:
+            with open(argv[2], encoding="utf-8") as handle:
+                snapshot = json.load(handle)
+        except (OSError, ValueError):
+            snapshot = {}
+        print(window_count(snapshot))
+        return 0
+    if mode == "matrix" and len(argv) == 3:
+        with open(argv[2], encoding="utf-8") as handle:
+            _emit(parse_matrix(handle.readlines()))
         return 0
     if mode == "ms" and len(argv) == 4:
         print(elapsed_ms(int(argv[2]), int(argv[3])))

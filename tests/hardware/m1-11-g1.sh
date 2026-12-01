@@ -63,8 +63,11 @@ EOF
 {
   echo "suite=m1-11-g1-nested"
 } > "$EVIDENCE/result.txt"
+# Linhas `<classe> open=.. move=.. resize=.. close=..` para o agregado
+# `m1_11_tty.py matrix` — o mesmo leitor usado no runner de TTY.
+matrix="$EVIDENCE/matrix.txt"
+: > "$matrix"
 fail=0
-fallback=0
 session_pid=""
 cleanup_session() {
   [[ -n "$session_pid" ]] || return 0
@@ -136,7 +139,7 @@ EOF
     sleep 0.5
   done
   if [[ "$ready" -ne 1 ]]; then
-    echo "$clazz open=fail (shell win11 não carregou)" | tee -a "$EVIDENCE/result.txt"
+    echo "$clazz open=fail (shell win11 não carregou)" | tee -a "$EVIDENCE/result.txt" "$matrix"
     fail=1
     cleanup_session
     continue
@@ -150,10 +153,14 @@ EOF
   status=0
   line="$(python3 "$ROOT/scripts/lib/m1_11_level1.py" \
     "$run_abs/ipc.sock" "$run_abs/control.sock" "$run_abs" \
-    "$app_id" "$clazz" "$app_pid")" || status=$?
-  echo "$clazz $line" | tee -a "$EVIDENCE/result.txt"
-  [[ "$status" -eq 1 ]] && fail=1
-  [[ "$status" -eq 3 ]] && fallback=1
+    "$app_id" "$clazz" "$app_pid" 2>"$run/driver.log")" || status=$?
+  if [[ -z "$line" ]]; then
+    # Driver morreu: linha vazia nunca pode ser lida como ok.
+    line="open=fail move=fail resize=fail close=fail driver_code=$status"
+    echo "   driver saiu com code=$status; stderr em $run/driver.log"
+  fi
+  echo "$clazz $line" | tee -a "$EVIDENCE/result.txt" "$matrix"
+  [[ "$status" -ne 0 && "$status" -ne 3 ]] && fail=1
 
   # Nome REAL do output no snapshot (nunca "output-0" hardcoded).
   python3 "$ROOT/scripts/lib/m1_11_ipc.py" snapshot "$run_abs/ipc.sock" \
@@ -167,10 +174,16 @@ EOF
   cleanup_session
 done
 
+# Agregado honesto com o mesmo leitor do runner de TTY: `error` quando alguma
+# classe não produziu saída (driver morreu), `fail` quando alguma operação falhou.
+# shellcheck disable=SC1091
+source <(python3 "$ROOT/scripts/lib/m1_11_tty.py" matrix "$matrix")
+if [[ "$matriz" != "ok" ]]; then fail=1; fi
 {
   echo "output_real=winit"
-  echo "classes=4"
-  echo "kill_fallback=$fallback"
+  echo "classes=$classes"
+  echo "matriz_nested=$matriz"
+  echo "kill_fallback=$kill_fallback_classes"
   echo "fail=$fail"
 } >> "$EVIDENCE/result.txt"
 [[ "$fail" -eq 0 ]] || { echo "nível 1 aninhado com falha (ver $EVIDENCE)" >&2; exit 1; }

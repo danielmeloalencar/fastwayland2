@@ -1,7 +1,8 @@
 """Testes do runner TTY/DRM do Gate G1 (M1-11).
 
 Tudo é mock: nenhum DRM/VT/socket é aberto. Cobre a leitura de outputs reais,
-os marcadores de scanout/host/hotplug e a latência do restart do shell-host.
+os marcadores de scanout/host/hotplug, a localização do host por /proc, a
+contagem de janelas (preservação após crash) e o agregado da matriz nível 1.
 """
 
 from __future__ import annotations
@@ -15,9 +16,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from m1_11_level1 import Driver  # type: ignore[import-not-found]
 from m1_11_tty import (  # type: ignore[import-not-found]
     elapsed_ms,
+    host_pids,
     hotplug_status,
     markers,
     output_report,
+    parse_matrix,
+    window_count,
 )
 
 
@@ -96,6 +100,85 @@ class Level1MultiOutputTest(unittest.TestCase):
         window = {"outputId": "HDMI-A-1"}
         self.assertEqual(driver.output_of(window)["width"], 1280)
         self.assertEqual(driver.point(window, (40, 50)), (1960, 170))
+
+
+class HostPidTest(unittest.TestCase):
+    """O runner de TTY localiza o host por /proc. Em 2026-12-01 o `pgrep -f`
+    não encontrou nenhum host vivo e o gate marcou o crash como `not_tested`."""
+
+    def test_matches_absolute_argv0(self) -> None:
+        entries = [
+            (10, ["/home/u/proj/target/debug/fw-compositor", "--config", "c.json"]),
+            (11, ["/home/u/proj/target/debug/fw-shell-host"]),
+            (12, ["/usr/lib/x86_64-linux-gnu/webkitgtk-6.0/WebKitWebProcess", "12"]),
+        ]
+        self.assertEqual(host_pids(entries, "/home/u/proj/target/debug/fw-shell-host"), [11])
+
+    def test_matches_basename_when_env_is_relative(self) -> None:
+        entries = [(7, ["target/debug/fw-shell-host"]), (8, ["fw-shell-host"])]
+        self.assertEqual(host_pids(entries, "/home/u/proj/target/debug/fw-shell-host"), [7, 8])
+
+    def test_no_host_is_an_empty_list(self) -> None:
+        self.assertEqual(host_pids([(1, ["bash"])], "/x/fw-shell-host"), [])
+
+    def test_launcher_and_helper_are_not_hosts(self) -> None:
+        entries = [
+            # O compositor nasce de `setsid env ...`: argv[0] é o lançador.
+            (20, ["setsid", "env", "FW_SHELL_HOST_BIN=/x/fw-shell-host", "/x/fw-compositor"]),
+            # A própria consulta contém o caminho no cmdline: nunca um host.
+            (21, ["python3", "scripts/lib/m1_11_tty.py", "host-pids", "/x/fw-shell-host"]),
+            (22, ["/x/fw-shell-host"]),
+        ]
+        self.assertEqual(host_pids(entries, "/x/fw-shell-host"), [22])
+
+    def test_exclude_removes_the_querying_process(self) -> None:
+        entries = [(99, ["/x/fw-shell-host"]), (100, ["/x/fw-shell-host"])]
+        self.assertEqual(host_pids(entries, "/x/fw-shell-host", {99}), [100])
+
+    def test_empty_cmdline_is_ignored(self) -> None:
+        self.assertEqual(host_pids([(2, [])], "/x/fw-shell-host"), [])
+
+
+class WindowCountTest(unittest.TestCase):
+    def test_counts_windows(self) -> None:
+        snapshot = {"windows": [{"id": "w1"}, {"id": "w2"}], "outputs": []}
+        self.assertEqual(window_count(snapshot), 2)
+
+    def test_missing_snapshot_is_zero(self) -> None:
+        self.assertEqual(window_count({}), 0)
+        self.assertEqual(window_count(None), 0)
+
+
+class MatrixReportTest(unittest.TestCase):
+    def test_all_classes_ok(self) -> None:
+        report = parse_matrix(
+            [
+                "csd-gtk4 open=ok move=ok resize=ok close=ok",
+                "ssd-qt open=ok move=ok resize=ok close=ok",
+            ]
+        )
+        self.assertEqual(report, {"classes": 2, "matriz": "ok", "kill_fallback_classes": 0})
+
+    def test_one_failed_operation_fails_the_matrix(self) -> None:
+        report = parse_matrix(["csd-gtk3 open=ok move=ok resize=fail close=ok"])
+        self.assertEqual(report["classes"], 1)
+        self.assertEqual(report["matriz"], "fail")
+
+    def test_kill_fallback_is_not_a_failure(self) -> None:
+        report = parse_matrix(["csd-chrome open=ok move=ok resize=ok close=kill_fallback"])
+        self.assertEqual(report["matriz"], "ok")
+        self.assertEqual(report["kill_fallback_classes"], 1)
+
+    def test_driver_without_output_is_error(self) -> None:
+        # Linha `<classe>` sem nenhuma operação: o driver morreu (compositor
+        # encerrado). Não pode virar `ok`.
+        report = parse_matrix(["csd-gtk4 ", "ssd-qt open=ok move=ok resize=ok close=ok"])
+        self.assertEqual(report["classes"], 2)
+        self.assertEqual(report["matriz"], "error")
+
+    def test_no_lines_is_error(self) -> None:
+        self.assertEqual(parse_matrix([])["matriz"], "error")
+        self.assertEqual(parse_matrix(["", "  "])["matriz"], "error")
 
 
 class LatencyTest(unittest.TestCase):

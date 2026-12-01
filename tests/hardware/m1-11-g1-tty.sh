@@ -70,6 +70,9 @@ preflight || exit 1
 mkdir -p "$EVIDENCE"
 chmod 700 "$EVIDENCE"
 : > "$RESULT"
+# A conversa do runner É evidência: sem isto, o stderr dos drivers (e o erro
+# que derruba uma classe) existia só na TTY e desaparecia com ela.
+exec > >(tee -a "$EVIDENCE/runner-output.log") 2>&1
 # Sockets curtos: caminhos longos estouram SUN_LEN e derrubam o compositor.
 SOCKET_TMP_BASE=/tmp
 [[ -d /tmp/opencode && -w /tmp/opencode ]] && SOCKET_TMP_BASE=/tmp/opencode
@@ -160,6 +163,9 @@ cleanup() {
   fi
   plain 2>/dev/null
   echo "run_id=$RUN_ID" >> "$RESULT"
+  # O `tee` do runner-output.log é um processo filho: dá tempo de ele gravar
+  # antes do tar.
+  sleep 0.5
   tar -czf "$ROOT/target/m1-11/g1-tty/$RUN_ID.tar.gz" -C "$ROOT/target/m1-11/g1-tty" "$RUN_ID" 2>/dev/null
   ln -sfnT "$RUN_ID" "$ROOT/target/m1-11/g1-tty/latest"
   echo "== evidência: $EVIDENCE (result.txt)"
@@ -173,13 +179,15 @@ cat <<EOF
 Ensaio REAL do Gate G1 — TTY $TTY_DEVICE, restauração VT$RESTORE_VT.
 Saídas de emergência: Super+Shift+E e watchdog de ${WATCHDOG_SECONDS}s.
 
-Roteiro (tudo automático, exceto o hotplug):
+Roteiro em 4 fases (tudo automático, exceto o hotplug):
  1. Sobem o shell win11 e 4 apps reais (gnome-text-editor, kate, evince, Chrome).
  2. HOTPLUG: quando os apps abrirem, DESPLUGUE e REPLUGUE o cabo do segundo
     monitor, com as janelas abertas (${HOTPLUG_TIMEOUT}s de janela de espera).
- 3. O runner mata um fw-shell-host e mede o restart (<2 s), depois roda a
-    matriz nível 1 (abrir/mover/redimensionar/fechar) em cada classe.
-Não mexa no mouse/teclado durante o ensaio (o atalho de emergência vale sempre).
+ 3. O runner mata um fw-shell-host e mede o restart (<2 s) e a preservação das
+    janelas dos clientes.
+ 4. Matriz nível 1 (abrir/mover/redimensionar/fechar) em cada classe (~2 min).
+Não mexa no mouse/teclado durante as fases 3 e 4 (o atalho de emergência vale
+sempre). NÃO saia antes da linha FINAL: ela imprime o result.txt.
 
 Digite SIM para começar:
 EOF
@@ -255,8 +263,15 @@ else
 fi
 
 # --- hotplug físico com janelas abertas --------------------------------------
-echo "HOTPLUG: desplugue e replugue o cabo do segundo monitor agora (${HOTPLUG_TIMEOUT}s)."
-sleep "$HOTPLUG_TIMEOUT"
+echo "FASE 2/4 HOTPLUG: desplugue e replugue o cabo do segundo monitor agora (${HOTPLUG_TIMEOUT}s)."
+left="$HOTPLUG_TIMEOUT"
+while [[ "$left" -gt 0 ]]; do
+  step=10
+  [[ "$left" -lt 10 ]] && step="$left"
+  echo "  aguardando hotplug... ${left}s restantes (não saia: vêm depois crash do host e matriz)"
+  sleep "$step"
+  left=$((left - step))
+done
 plain
 python3 "$ROOT/scripts/lib/m1_11_tty.py" markers "$EVIDENCE/compositor-plain.log" \
   | tee "$EVIDENCE/markers-hotplug.txt"
@@ -287,12 +302,34 @@ else
   fail=1
 fi
 
+# --- compositor vivo antes do crash -------------------------------------------
+# Se o compositor já caiu (atalho pressionado, queda real), nada abaixo mede
+# hardware. Marcar a causa é mais honesto que rodar drivers contra socket morto.
+alive=1
+if python3 "$ROOT/scripts/lib/m1_11_ipc.py" snapshot "$IPC_SOCK" \
+  > "$EVIDENCE/snapshot-pre-crash.json" 2>"$EVIDENCE/ipc-error.txt"; then
+  mark "ipc_vivo=ok"
+else
+  alive=0
+  mark "ipc_vivo=fail"
+  echo "  compositor sem IPC: $(cat "$EVIDENCE/ipc-error.txt" 2>/dev/null | head -1)"
+  fail=1
+fi
+windows_before="$(python3 "$ROOT/scripts/lib/m1_11_tty.py" windows "$EVIDENCE/snapshot-pre-crash.json" || echo 0)"
+mark "janelas_clientes=$windows_before"
+
 # --- crash do host em DRM < 2 s ----------------------------------------------
-host_pid="$(pgrep -f "$HOST" | head -1 || true)"
-if [[ -n "$host_pid" ]]; then
+echo "FASE 3/4 CRASH: matando um fw-shell-host (a tela do shell pisca ~1s; os clientes ficam)."
+host_list="$(python3 "$ROOT/scripts/lib/m1_11_tty.py" host-pids "$HOST" || true)"
+host_count="$(printf '%s\n' "$host_list" | grep -c . || true)"
+mark "hosts_vivos=$host_count"
+host_pid="$(printf '%s\n' "$host_list" | head -1)"
+if [[ "$alive" -eq 1 && -n "$host_pid" ]]; then
   before_hosts="$(grep -c 'fw-shell-host iniciado pelo compositor' "$EVIDENCE/compositor-plain.log" || true)"
   start_ns="$(date +%s%N)"
-  kill -KILL "$host_pid"
+  # O host pode ter morrido entre a leitura de /proc e o kill: a detecção de
+  # restart abaixo é o que decide, e um kill que falha não pode abortar o ensaio.
+  kill -KILL "$host_pid" 2>/dev/null || true
   restarted=0
   end_ns="$start_ns"
   for _ in $(seq 1 80); do
@@ -314,39 +351,75 @@ if [[ -n "$host_pid" ]]; then
       mark "host_crash_restart=fail"
       fail=1
     fi
+    # Regra da arquitetura: matar o host não encerra nem desmapeia clientes.
+    after_windows=0
+    if python3 "$ROOT/scripts/lib/m1_11_ipc.py" snapshot "$IPC_SOCK" \
+      > "$EVIDENCE/snapshot-post-crash.json" 2>/dev/null; then
+      after_windows="$(python3 "$ROOT/scripts/lib/m1_11_tty.py" windows "$EVIDENCE/snapshot-post-crash.json" || echo 0)"
+    fi
+    mark "janelas_apos_crash=$after_windows"
+    if [[ "$windows_before" -gt 0 && "$after_windows" -ge "$windows_before" ]]; then
+      mark "clientes_preservados=ok"
+    else
+      mark "clientes_preservados=fail"
+      fail=1
+    fi
   else
     mark "host_crash_restart=fail"
     fail=1
   fi
 else
   mark "host_crash_restart=not_tested"
+  echo "  nenhum fw-shell-host encontrado em /proc (binário procurado: $HOST)"
   fail=1
 fi
 
 # --- matriz COMPAT nível 1 por classe ----------------------------------------
-fallback=0
-while read -r app_id clazz pidfile; do
-  app_pid="$(cat "$EVIDENCE/$pidfile" 2>/dev/null || echo 0)"
-  echo "== $clazz ($app_id)"
-  status=0
-  line="$(python3 "$ROOT/scripts/lib/m1_11_level1.py" \
-    "$IPC_SOCK" "$CONTROL_SOCK" "$EVIDENCE" "$app_id" "$clazz" "$app_pid")" || status=$?
-  echo "$clazz $line" | tee -a "$RESULT"
-  if [[ "$status" -eq 1 ]]; then fail=1; fi
-  if [[ "$status" -eq 3 ]]; then fallback=1; fi
-done <<'EOF'
+matrix="$EVIDENCE/matrix.txt"
+: > "$matrix"
+if [[ "$alive" -ne 1 ]]; then
+  mark "classes=0"
+  mark "matriz_drm=not_tested"
+  mark "kill_fallback=0"
+else
+  echo "FASE 4/4 MATRIZ: abrir/mover/redimensionar/fechar por classe (~2 min, não mexa no mouse)."
+  while read -r app_id clazz pidfile; do
+    app_pid="$(cat "$EVIDENCE/$pidfile" 2>/dev/null || echo 0)"
+    echo "== $clazz ($app_id)"
+    status=0
+    line="$(python3 "$ROOT/scripts/lib/m1_11_level1.py" \
+      "$IPC_SOCK" "$CONTROL_SOCK" "$EVIDENCE" "$app_id" "$clazz" "$app_pid" \
+      2>"$EVIDENCE/matrix-$clazz.log")" || status=$?
+    if [[ -z "$line" ]]; then
+      # Driver morreu (compositor/socket perdidos): vira fail explícito, com a
+      # causa no log da classe — nunca uma linha vazia interpretada como ok.
+      line="open=fail move=fail resize=fail close=fail driver_code=$status"
+      echo "   driver saiu com code=$status; stderr em matrix-$clazz.log"
+    fi
+    echo "$clazz $line" | tee -a "$matrix"
+    if [[ "$status" -ne 0 && "$status" -ne 3 ]]; then fail=1; fi
+  done <<'EOF'
 org.gnome.TextEditor csd-gtk4 gnome.pid
 org.kde.kate ssd-qt kate.pid
 org.gnome.Evince csd-gtk3 evince.pid
 google-chrome csd-chrome chrome.pid
 EOF
-mark "classes=4"
-mark "kill_fallback=$fallback"
+  # shellcheck disable=SC1091
+  source <(python3 "$ROOT/scripts/lib/m1_11_tty.py" matrix "$matrix")
+  mark "classes=$classes"
+  mark "matriz_drm=$matriz"
+  mark "kill_fallback=$kill_fallback_classes"
+  if [[ "$matriz" != "ok" ]]; then fail=1; fi
+fi
 mark "fail=$fail"
 # Menus de janela em GTK4/Chrome ficam como não testados (o menu é do cliente).
 mark "menu_gtk4_chrome=not_tested"
+# Total de PPMs depois da matriz: conta os quadros capturados DURANTE os arrastos
+# sobrepostos, que é a evidência visual do gate em DRM.
+mark "capturas_ppm_total=$(find "$EVIDENCE/captures" -name '*.ppm' | wc -l)"
 
 python3 "$ROOT/scripts/lib/m1_11_ipc.py" snapshot "$IPC_SOCK" \
   > "$EVIDENCE/snapshot-final.json" 2>/dev/null || true
 plain
+echo "FINAL: falha=$fail — encerrando e restaurando VT$RESTORE_VT"
 exit "$fail"
