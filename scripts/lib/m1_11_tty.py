@@ -59,11 +59,13 @@ def _field(lines: list, name: str) -> set:
 
 def markers(text: str) -> dict:
     """Marcadores do log do compositor: scanout por CRTC, 1 host por output e
-    hotplug físico (remoção + adição do conector)."""
+    hotplug físico (remoção + adição do conector). Ancorados no módulo `drm`:
+    o encerramento deliberado do host no hotplug imprime a mesma frase
+    ("output removido no hotplug") e inflaria a contagem de remoções."""
     scanout_lines = re.findall(r"scanout ativo neste CRTC[^\n]*", text)
     host_lines = re.findall(r"fw-shell-host iniciado pelo compositor[^\n]*", text)
-    removed = re.findall(r"output removido no hotplug[^\n]*", text)
-    added = re.findall(r"output adicionado no hotplug[^\n]*", text)
+    removed = re.findall(r"fw_compositor::drm: output removido no hotplug[^\n]*", text)
+    added = re.findall(r"fw_compositor::drm: output adicionado no hotplug[^\n]*", text)
     return {
         "scanouts": len(_field(scanout_lines, "crtc")),
         "hosts": len(host_lines),

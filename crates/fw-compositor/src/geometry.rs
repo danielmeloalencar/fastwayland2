@@ -104,7 +104,26 @@ impl GeometryTransactions {
     }
 }
 
+/// Descarta uma conexão morta da lista de destinos. Mantida como função livre
+/// sobre o `Vec` para ser testável sem sockets: `Arc::ptr_eq` é o que
+/// distingue a conexão que caiu das vivas.
+fn drop_client<T>(clients: &mut Vec<Arc<T>>, dead: &Arc<T>) {
+    clients.retain(|client| !Arc::ptr_eq(client, dead));
+}
+
 impl Compositor {
+    /// Remove um host/IPC que caiu. Sem isto a entrada fica no `Vec` para
+    /// sempre: cada `send_snapshot`/`send_event` tenta entregar num socket
+    /// morto, vazando fd e enchendo o log (38.987 linhas de "Broken pipe" no
+    /// ensaio do Gate G1 em DRM, 2 avisos por quadro com 2 hosts mortos).
+    pub fn forget_ipc_client(&mut self, stream: &Arc<fw_ipc::Seqpacket>) {
+        let before = self.ipc_clients.len();
+        drop_client(&mut self.ipc_clients, stream);
+        if self.ipc_clients.len() != before {
+            tracing::info!(clients = self.ipc_clients.len(), "destino IPC removido");
+        }
+    }
+
     pub fn init_geometry_ipc(
         &mut self,
         event_loop: &mut EventLoop<CalloopData>,
@@ -140,6 +159,7 @@ impl Compositor {
                                     }
                                     Ok(None) => {
                                         tracing::info!("IPC de geometria desconectado");
+                                        data.state.forget_ipc_client(stream);
                                         return Ok(PostAction::Remove);
                                     }
                                     Err(error)
@@ -149,6 +169,7 @@ impl Compositor {
                                     }
                                     Err(error) => {
                                         tracing::warn!(%error, "falha ao ler IPC de geometria");
+                                        data.state.forget_ipc_client(stream);
                                         return Ok(PostAction::Remove);
                                     }
                                 }
@@ -803,8 +824,22 @@ fn window_app_id(window: &Window) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::GeometryTransactions;
+    use super::{drop_client, GeometryTransactions};
     use fw_ipc::GeometryRect;
+    use std::sync::Arc;
+
+    #[test]
+    fn dead_ipc_destinations_are_removed_without_touching_the_live_ones() {
+        let live_a = Arc::new(1_u8);
+        let dead = Arc::new(2_u8);
+        let live_b = Arc::new(3_u8);
+        let mut clients = vec![Arc::clone(&live_a), Arc::clone(&dead), Arc::clone(&live_b)];
+        drop_client(&mut clients, &dead);
+        assert_eq!(clients.len(), 2);
+        assert!(clients.iter().any(|client| Arc::ptr_eq(client, &live_a)));
+        assert!(clients.iter().any(|client| Arc::ptr_eq(client, &live_b)));
+        assert!(!clients.iter().any(|client| Arc::ptr_eq(client, &dead)));
+    }
 
     fn rect(x: i32) -> GeometryRect {
         GeometryRect {

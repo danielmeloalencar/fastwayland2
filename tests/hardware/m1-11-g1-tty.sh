@@ -200,6 +200,8 @@ setsid env \
   LIBSEAT_BACKEND="${FW_DRM_LIBSEAT_BACKEND:-logind}" \
   FW_CSD_SPIKE=1 \
   FW_COMPOSITOR_CAPTURE_SERIES="$EVIDENCE/captures" \
+  FW_COMPOSITOR_CAPTURE_SERIES_EVERY=40 \
+  FW_COMPOSITOR_CAPTURE_SERIES_MAX=200 \
   FW_EVIDENCE_DIR="$EVIDENCE" FW_SHELL_HOST_BIN="$HOST" \
   FW_SHELL_BUNDLE="$BUNDLE" \
   FW_COMPOSITOR_IPC_SOCKET="$IPC_SOCK" \
@@ -293,6 +295,10 @@ else
 fi
 
 # --- captura sequencial em DRM ------------------------------------------------
+# Janela da captura: `EVERY=40, MAX=200` cobre ~8000 redraws (~5 min na prática).
+# Com os padrões (every=6, max=200) a janela fechava nos primeiros segundos da
+# sessão, antes do hotplug/crash/matriz — a execução de 2026-12-01 capturou 200
+# quadros composicionados mas nenhum arrasto.
 captures="$(find "$EVIDENCE/captures" -name '*.ppm' | wc -l)"
 mark "capturas_ppm=$captures"
 if [[ "$captures" -gt 0 ]]; then
@@ -411,12 +417,26 @@ EOF
   mark "kill_fallback=$kill_fallback_classes"
   if [[ "$matriz" != "ok" ]]; then fail=1; fi
 fi
+# Destinos IPC mortos não podem acumular: cada conexão caída é removida da lista
+# de envio. A execução de 2026-12-01 deixou 2 hosts mortos e produziu 38.987
+# avisos de Broken pipe. Um punhado de falhas transitórias durante o `kill -KILL`
+# deliberado é esperado; mais que isso é destino velho no Vec.
+ipc_send_falhas="$(grep -c 'falha ao enviar snapshot ao host\|falha ao enviar evento ao host' "$EVIDENCE/compositor-plain.log" || true)"
+mark "ipc_send_falhas=$ipc_send_falhas"
+if [[ "$ipc_send_falhas" -gt 5 ]]; then
+  mark "ipc_limpo=fail"
+  fail=1
+else
+  mark "ipc_limpo=ok"
+fi
 mark "fail=$fail"
 # Menus de janela em GTK4/Chrome ficam como não testados (o menu é do cliente).
 mark "menu_gtk4_chrome=not_tested"
-# Total de PPMs depois da matriz: conta os quadros capturados DURANTE os arrastos
-# sobrepostos, que é a evidência visual do gate em DRM.
-mark "capturas_ppm_total=$(find "$EVIDENCE/captures" -name '*.ppm' | wc -l)"
+# Total de PPMs depois da matriz + o delta desde antes do crash: é o que prova
+# que a janela de captura cobriu os arrastos sobrepostos (Gate G1 em DRM).
+captures_final="$(find "$EVIDENCE/captures" -name '*.ppm' | wc -l)"
+mark "capturas_ppm_total=$captures_final"
+mark "capturas_durante_matriz=$((captures_final - captures))"
 
 python3 "$ROOT/scripts/lib/m1_11_ipc.py" snapshot "$IPC_SOCK" \
   > "$EVIDENCE/snapshot-final.json" 2>/dev/null || true

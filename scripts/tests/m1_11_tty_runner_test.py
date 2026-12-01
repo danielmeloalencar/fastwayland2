@@ -84,8 +84,22 @@ class MarkersTest(unittest.TestCase):
         self.assertEqual(hotplug_status(report), "ok")
 
     def test_hotplug_partial_and_absent(self) -> None:
-        self.assertEqual(hotplug_status(markers("output removido no hotplug")), "partial")
+        self.assertEqual(
+            hotplug_status(markers("fw_compositor::drm: output removido no hotplug output=HDMI-A-1")),
+            "partial",
+        )
         self.assertEqual(hotplug_status(markers("nada aqui")), "not_tested")
+
+    def test_host_kill_line_is_not_a_second_removal(self) -> None:
+        # O encerramento do host no hotplug imprime a mesma frase do backend;
+        # contar as duas vezes falsely duplicava a remoção (execução real 2026-12-01).
+        text = self.LOG + (
+            "\n2026-12-01T00:00:05Z INFO fw_compositor::shell: "
+            "fw-shell-host encerrado: output removido no hotplug output=HDMI-A-1"
+        )
+        report = markers(text)
+        self.assertEqual(report["hotplug_removed"], 1)
+        self.assertEqual(hotplug_status(report), "ok")
 
 
 class Level1MultiOutputTest(unittest.TestCase):

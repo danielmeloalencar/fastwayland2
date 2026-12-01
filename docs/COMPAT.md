@@ -59,17 +59,41 @@ Evidência: `target/m1-11/g1-nested-driverfix4/result.txt` (harness `tests/hardw
 | Qt6 · kate (SSD) | ok | ok | ok | ok |
 | Chrome (CSD) | ok | ok | ok | ok |
 
-Aceite visual do encolhimento SSD (2026-12-01, sessão `target/m1-11/interactive-resize/`, kate + foot): sem rastro, flicker ou borrado; o compositor captura a página sem a moldura e usa como fundo limpo nas faixas expostas. Aceite visual do nível 1 CSD (2026-12-01, sessão `target/m1-11/interactive-csd/`, evince + Chrome): **move, resize e fechar perfeitos**. Os `resize=fail` anteriores do harness eram falsos negativos de preparação da janela (alça fora do output, serial de geometria duplicado); corrigido o harness, a matriz automática também ficou verde nas 4 classes. Itens de hardware real do gate (hotplug físico, 2 CRTCs, crash do host em DRM, captura sequencial em DRM) continuam abertos — o gate não está fechado.
+Aceite visual do encolhimento SSD (2026-12-01, sessão `target/m1-11/interactive-resize/`, kate + foot): sem rastro, flicker ou borrado; o compositor captura a página sem a moldura e usa como fundo limpo nas faixas expostas. Aceite visual do nível 1 CSD (2026-12-01, sessão `target/m1-11/interactive-csd/`, evince + Chrome): **move, resize e fechar perfeitos**. Os `resize=fail` anteriores do harness eram falsos negativos de preparação da janela (alça fora do output, serial de geometria duplicado); corrigido o harness, a matriz automática também ficou verde nas 4 classes (`target/m1-11/g1-nested-harnessfix/result.txt`: `matriz_nested=ok`, `fail=0`). A evidência do gate em hardware real está na seção abaixo.
+
+## Gate G1 (M1-11) — hardware real (DRM/TTY)
+Evidência: `target/m1-11/g1-tty/20261201T224234Z-170065/` (`result.txt` com `fail=0`, `matrix.txt`, `runner-output.log`, PPMs em `captures/`, snapshots pré/pós-crash). Comando na TTY física: `FW_G1_WATCHDOG_SECONDS=900 FW_G1_TTY_FULL=1 tests/hardware/m1-11-g1-tty.sh 2`, com o hotplug do cabo executado pelo usuário. Input dirigido pelo socket de controle sobre o seat físico (libinput), estado lido pelo IPC de geometria.
+
+| Classe | Abrir | Mover | Redimensionar | Fechar |
+|---|---|---|---|---|
+| GTK4 · gnome-text-editor (CSD) | ok | ok | ok | ok |
+| Qt6 · kate (SSD) | ok | ok | ok | ok |
+| GTK3 · evince (CSD) | ok | ok | ok | ok |
+| Chrome (CSD) | ok | ok | ok | ok |
+
+Grabs registrados pelo compositor durante a matriz (não por log de shell): `kind=Move` e `kind=Resize edge=BottomRight` com fases `Start/Snapshot/Move/End` — o handshake do fundo limpo (`Snapshot`→`Resume`) rodou no DRM. `kill_fallback=0` (nenhuma classe precisou de `SIGTERM`).
+
+Hardware comprovado nesta execução:
+- `outputs_reais=ok` — 2 outputs com nome de conector real: DP-3 em `(0,0)` e HDMI-A-1 em `(1920,0)`, 1920×1080 cada.
+- `hotplug=ok` — cabo do segundo monitor desconectado e reconectado com janelas abertas (`output removido no hotplug` → `fw-shell-host encerrado: output removido` → `output adicionado no hotplug` → host recriado). Pendeência da M1-09 encerrada aqui.
+- `scanouts=2` + `host_por_output=ok` — 2 CRTCs apresentando simultaneamente e exatamente 1 `fw-shell-host` por output.
+- `host_crash_restart=ok` — `kill -KILL` num host: supervisor reiniciou em `host_restart_ms=451` (< 2 s) e `clientes_preservados=ok` (4 janelas no snapshot antes e depois do kill). Na saída, `estado KMS anterior restaurado explicitamente via CRTC/framebuffer` e os 2 CRTCs restaurados.
+- `captura_drm=ok` — 200 PPMs de readback de quadros composicionados, em subdiretórios por output (DP-3 e HDMI-A-1).
+
+Pendências registradas no fechamento do gate:
+- **Menu de janela em GTK4/Chrome**: `–` não testado (o menu é do cliente; a matriz do gate é nível 1 — abrir/mover/redimensionar/fechar).
+- **Arrasto sobreposto dentro dos PPMs**: nesta execução a janela de captura padrão (`every=6, max=200`) fechou aos ~50 s, durante o hotplug, antes da matriz — os PPMs provam a composição DRM lida de volta nos dois outputs, mas não contêm quadros dos arrastos. O runner agora amplía a janela (`EVERY=40, MAX=200` ≈ 8000 redraws) e marca `capturas_ppm_total`/`capturas_durante_matriz`; a correção visual do arrasto (cópia da página + `GrabShell`, fundo limpo no resize) permanece aceita no aninhado (M1-12/M1-13) e é o mesmo caminho de `scene.rs` nos dois backends.
+- **Destinos IPC mortos**: a mesma execução expôs que conexões caídas ficavam no `Vec` de destinos do compositor (203 conexões aceitas, 196 removidas do loop, 2 hosts mortos) → 38.987 avisos de `Broken pipe` e fd vazado por host morto. Corrigido em `crates/fw-compositor/src/geometry.rs` (`forget_ipc_client` no EOF/erro da leitura + teste de `drop_client`); o runner passou a marcar `ipc_send_falhas`/`ipc_limpo`. A confirmação desse marcador exige uma nova execução em TTY.
 
 ## Casos de borda obrigatórios
 ## Backend DRM/KMS (M1-09)
 Evidência real: `target/m0-08-tty/20261129T184519Z-402789/m0-08-drm-tty/result.txt` com `drm_tty=ok`, três sessões consecutivas (`emergency_shortcut=ok`, `ssh_remote_stop=ok_sem_watchdog`, `watchdog=disparo_e_restauração_comprovados`), `ssh_scanout_events=2` (HDMI-A-1 e DP-3 apresentando simultaneamente), `session_stability=ok` e `vt_restore=ok origin=final`. Backend libseat logind; sem `EACCES` de modeset e sem Drop atômico inesperado no teardown.
 
-Pendência de hardware: **hotplug físico** (desconectar/reconectar cabo de monitor durante uma sessão) não foi executado. O observador udev e a reconciliação de outputs/scanouts estão implementados e testados sem hardware; a confirmação visual fica para o Gate G1 (M1-11).
+Pendência de hardware **encerrada na M1-11**: hotplug físico (desconectar/reconectar cabo de monitor durante uma sessão DRM com janelas abertas) executado em `target/m1-11/g1-tty/20261201T224234Z-170065/` — `output removido no hotplug` → host do output encerrado → `output adicionado no hotplug` → host recriado, com 2 CRTCs continuando a apresentar (`scanouts=2`).
 
 ## Corretude CSD em produção (M1-07)
 Evidência: `target/m1-07/csd8/result.txt` (teste `tests/hardware/m1-07-csd.sh`, cliente `fw-testclient --csd` com window geometry deslocada) e `target/m1-07/real1/`, `target/m1-07/real2/` (apps reais). `csd_geometry=ok`, `csd_insets=20/15/20/15`, `grab_move=ok`, `grab_resize=ok`, `window_menu=ok`, `state_requests=ok`, `events_in_shell=ok`. Em gnome-text-editor (GTK4/libadwaita) o `move` do headerbar gerou `grab` start/move/end entregues ao shell; no kate com `decorations:"client"` o `resize` na borda gerou o mesmo ciclo. O cliente sintético cobriu ainda `show_window_menu` e os cinco pedidos de estado (maximize/unmaximize/fullscreen/unfullscreen/minimize), todos recebidos como `window-request` pelo host. O compositor responde ao `minimize` com configure (xdg-shell não tem estado minimizado), marca o sinal no snapshot e ignora janelas minimizadas no hit-test; não desmapea a janela (política visual fica para M2). `win.geometry` é a window geometry (sem sombra) e `win.bufferInsets` vem da diferença até o bbox do buffer.
 
-Pendências medidas/abertas: o cliente sintético não realoca o buffer após o configure de resize, então a evidência de tamanho é o configure enviado (`width=360 height=260`), não um novo bitmap; o deny assíncrono de `onWindowRequest` ainda não tem ack para o compositor; a matriz completa em hardware real (incluindo menu em Gtk4/Chrome e snap em CSD) fica para o Gate G1 (M1-11).
+Pendências medidas/abertas: o cliente sintético não realoca o buffer após o configure de resize, então a evidência de tamanho é o configure enviado (`width=360 height=260`), não um novo bitmap; o deny assíncrono de `onWindowRequest` ainda não tem ack para o compositor; a matriz nível 1 em hardware real foi executada no Gate G1 (seção "Gate G1 — hardware real"). Continuam `–`: menu de janela em GTK4/Chrome, snap em CSD e o bitmap pós-resize de um cliente real.
 
 CSD com sombras grandes sobrepondo janela SSD · maximizar CSD (sombras somem via `tiled`/`maximized`) · snap em CSD · modal sobre pai maximizado · popup que ultrapassa o output · janela com `min/max size` fixos · mover janela maximizada · fullscreen com scanout direto · múltiplos monitores com escalas diferentes · hotplug com janelas abertas · crash do shell-host com janelas abertas.
