@@ -2,6 +2,11 @@
 
 Template: `### AAAA-MM-DD · @agente · <ID>` → feito · descobertas · decisões · pendências · comandos úteis.
 
+### 2026-12-01 · @opencode · M1-11 — matriz automática verde e runner F2 preparado
+- Os `resize=fail` de kate/Chrome eram falsos negativos do harness, como indicava o aceite visual. Causas corrigidas: janela alta deixava a alça fora do output, a segunda normalização reutilizava o serial 777 e faltavam alternativas de zona de resize. A matriz aninhada `target/m1-11/g1-nested-driverfix4/result.txt` terminou com open/move/resize/close=ok nas 4 classes (GTK4, GTK3/evince, Qt/kate e Chrome), sem alterar o compositor.
+- Preparação para DRM: pontos injetados agora somam a origem do output real da janela; foi corrigida a leitura de `outputId` (não `output_id`) e há teste com o segundo output em x=1920. O runner opt-in `tests/hardware/m1-11-g1-tty.sh` sobe win11 + 4 apps em TTY/DRM, pede o hotplug físico, mede restart do host, verifica 2 CRTCs/nomes reais/host por output, captura PPM e roda a matriz. Falhas obrigatórias alimentam o status final; fora do opt-in retorna 77.
+- Segurança: TTY física + `FW_G1_TTY_FULL=1` + confirmação `SIM`, Super+Shift+E e watchdog independente com restauração do VT. `--check`, sintaxe Bash, 13 testes mock e `scripts/check.sh` verdes, sem abrir DRM/trocar VT. **F2 ainda não executado:** depende do usuário na TTY para hotplug e aceite visual; a M1-11 continua aberta.
+
 ### 2026-12-01 · @opencode · M1-11 — fundo limpo do resize SSD (aceite visual do encolhimento)
 - **Sintoma:** ao **encolher** uma janela SSD (kate/foot), a faixa exposta mostrava por um instante a moldura/sombra antigas (rastro escuro). Expandir já estava correto porque a moldura nova cobre a área.
 - **Causa raiz:** o plano de fundo do shell era sempre amostrado do buffer WebKit vivo (`scene.rs`, peças de `Background`). Entre o commit do ponteiro e o próximo commit do WebKit, esse buffer ainda contém a moldura no tamanho antigo; o encolhimento expõe exatamente esses pixels.

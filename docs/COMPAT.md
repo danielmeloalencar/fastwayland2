@@ -50,16 +50,16 @@ Evidência: `target/m0-09/nautilus-diagnostic/` (`nautilus.log`, `compositor-pla
 **Limitações do spike:** cada janela é mapeada no mesmo output e se sobrepõe; a injeção de ponteiro atingiu a janela no topo (evince/Chrome), então move/menu só foram comprovados nela — ausência nos demais não significa falha do toolkit. O `WAYLAND_DEBUG` do kate não produziu saída, então atributos lidos somente do cliente (geometria, arrays de estados) ficaram sem evidência para Qt. Os valores de geometria são os argumentos brutos de `set_window_geometry` (origem da geometria dentro do buffer); insets exatos por toolkit exigem correlação com o tamanho do buffer e ficam para M1-07. Nenhum teste de XWayland, HiDPI, DnD, IME ou snap foi feito aqui.
 
 ## Gate G1 (M1-11) — matriz nível 1 aninhada
-Evidência: `target/m1-11/g1-nested/result.txt` (harness `tests/hardware/m1-11-g1.sh`, winit, apps reais). Cada classe roda em sessão própria; resultado honesto por operação (`ok`/`fail`/`kill_fallback`).
+Evidência: `target/m1-11/g1-nested-driverfix4/result.txt` (harness `tests/hardware/m1-11-g1.sh`, winit, apps reais). Cada classe roda em sessão própria; resultado honesto por operação (`ok`/`fail`/`kill_fallback`).
 
 | Classe | Abrir | Mover | Redimensionar | Fechar |
 |---|---|---|---|---|
 | GTK4 · gnome-text-editor (CSD) | ok | ok | ok | ok |
-| GTK3 · evince (CSD) | ok | ok | ok (manual; harness marca `fail`) | ok |
+| GTK3 · evince (CSD) | ok | ok | ok | ok |
 | Qt6 · kate (SSD) | ok | ok | ok | ok |
-| Chrome (CSD) | ok | ok | ok (manual; harness marca `fail`) | ok |
+| Chrome (CSD) | ok | ok | ok | ok |
 
-Aceite visual do encolhimento SSD (2026-12-01, sessão `target/m1-11/interactive-resize/`, kate + foot): sem rastro, flicker ou borrado; o compositor captura a página sem a moldura e usa como fundo limpo nas faixas expostas. Aceite visual do nível 1 CSD (2026-12-01, sessão `target/m1-11/interactive-csd/`, evince + Chrome): **move, resize e fechar perfeitos** — o `resize=fail` do harness nesses dois é falso negativo a investigar no próprio harness. Itens de hardware real do gate (hotplug físico, 2 CRTCs, crash do host em DRM, captura sequencial em DRM) continuam abertos — o gate não está fechado.
+Aceite visual do encolhimento SSD (2026-12-01, sessão `target/m1-11/interactive-resize/`, kate + foot): sem rastro, flicker ou borrado; o compositor captura a página sem a moldura e usa como fundo limpo nas faixas expostas. Aceite visual do nível 1 CSD (2026-12-01, sessão `target/m1-11/interactive-csd/`, evince + Chrome): **move, resize e fechar perfeitos**. Os `resize=fail` anteriores do harness eram falsos negativos de preparação da janela (alça fora do output, serial de geometria duplicado); corrigido o harness, a matriz automática também ficou verde nas 4 classes. Itens de hardware real do gate (hotplug físico, 2 CRTCs, crash do host em DRM, captura sequencial em DRM) continuam abertos — o gate não está fechado.
 
 ## Casos de borda obrigatórios
 ## Backend DRM/KMS (M1-09)

@@ -103,6 +103,8 @@ O destino SSH precisa alcançar o mesmo host e checkout. O runner valida SSH e f
 
 **Segurança obrigatória:** antes de uma sessão TTY, mantenha acesso SSH de outra máquina ou o atalho `Super+Shift+E` e watchdog ativos. O runner não substitui essas proteções. Preferir compositor aninhado para testes que não exigem DRM.
 
+**Gate G1 (M1-11) em DRM:** `tests/hardware/m1-11-g1-tty.sh` é o ensaio real do esqueleto vertical, com o mesmo padrão de opt-in. Pré-checagem sem DRM/VT: `tests/hardware/m1-11-g1-tty.sh --check`. Na TTY física (Ctrl+Alt+F3): `FW_G1_TTY_FULL=1 tests/hardware/m1-11-g1-tty.sh 2` (2 = VT do desktop a restaurar). Exige `SIM` digitado, sobe shell win11 + 4 apps reais, pede o hotplug físico do segundo monitor com janelas abertas (`FW_G1_HOTPLUG_TIMEOUT`, padrão 90 s), mata um `fw-shell-host` e mede o restart (< 2 s), confere 2 CRTCs com nome real e 1 host por output (`FW_G1_REQUIRE_TWO_OUTPUTS=0` marca `not_available` em vez de falhar), conta os PPMs de `FW_COMPOSITOR_CAPTURE_SERIES` e roda a matriz nível 1 por classe. Watchdog independente de `FW_G1_WATCHDOG_SECONDS` (padrão 600 s) encerra o compositor e restaura o VT; `Super+Shift+E` funciona o tempo todo. Evidência em `target/m1-11/g1-tty/<execução>/` com `result.txt` e `.tar.gz`. Fora do opt-in retorna 77 (SKIP); os marcadores são funções puras em `scripts/lib/m1_11_tty.py`, cobertas por `scripts/tests/m1_11_tty_runner_test.py` sem tocar hardware.
+
 ## `conformance.sh`
 Runner para clientes de conformidade em `tests/conformance/*.sh`. Cada caso controla o compositor e os clientes necessários usando `FW_COMPOSITOR_BIN` e `FW_TESTCLIENT_BIN`. Assim como no hardware, há timeout e evidência por caso.
 

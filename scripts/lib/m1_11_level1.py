@@ -36,22 +36,39 @@ def move_point(clazz: str, g: dict) -> tuple:
 
 
 def resize_points(clazz: str, g: dict) -> list:
-    """Candidatos de ponto na zona de resize de cada classe. A zona real é
-    decidida pelo cliente (GTK4 usa a sombra toda; GTK3 a borda externa da
-    sombra; Chrome os pixels externos do buffer); o driver tenta profundidades
-    diferentes até o cliente aceitar o grab."""
+    """Candidatos `(ponto, dx, dy)` na zona de resize de cada classe. A zona
+    real é decidida pelo cliente (GTK4 usa a sombra toda; GTK3 a borda externa
+    da sombra; Chrome os pixels externos do buffer); o driver tenta zonas
+    diferentes até o cliente aceitar o grab. O canto superior esquerdo do SSD
+    é o fallback para quando a janela é alta demais e a alça inferior fica
+    fora do output (kate abre com o tamanho salvo pelo próprio app)."""
     x, y, w, h = g["x"], g["y"], g["width"], g["height"]
     if clazz == "ssd-qt":
-        # Alça ResizeHandles no canto inferior direito da moldura (12px).
-        return [(int(x + w - 4), int(y + h - 4)), (int(x + w - 8), int(y + h - 8))]
+        # Alças ResizeHandles da moldura (12px; titlebar 32px acima da surface).
+        return [
+            ((int(x + w - 4), int(y + h - 4)), 48, 32),
+            ((int(x + w - 8), int(y + h - 8)), 48, 32),
+            ((int(x + 4), int(y - 28)), -48, -32),
+        ]
     if clazz == "csd-chrome":
-        return [(int(x + w - 1), int(y + h - 1)), (int(x + w - 4), int(y + h - 4)),
-                (int(x + w - 8), int(y + h - 8))]
+        return [
+            ((int(x + w - 1), int(y + h - 1)), 48, 32),
+            ((int(x + w - 4), int(y + h - 4)), 48, 32),
+            ((int(x + w + 4), int(y + h + 4)), 48, 32),
+            ((int(x + w + 8), int(y + h + 8)), 48, 32),
+            ((int(x + w + 16), int(y + h + 16)), 48, 32),
+        ]
     if clazz == "csd-gtk3":
-        return [(int(x + w + 18), int(y + h + 18)), (int(x + w + 8), int(y + h + 8)),
-                (int(x + w + 24), int(y + h + 24))]
+        return [
+            ((int(x + w + 18), int(y + h + 18)), 48, 32),
+            ((int(x + w + 8), int(y + h + 8)), 48, 32),
+            ((int(x + w + 24), int(y + h + 24)), 48, 32),
+        ]
     # GTK4/libadwaita: borda invisível na sombra, fora da geometria.
-    return [(int(x + w + 4), int(y + h + 4)), (int(x + w + 12), int(y + h + 12))]
+    return [
+        ((int(x + w + 4), int(y + h + 4)), 48, 32),
+        ((int(x + w + 12), int(y + h + 12)), 48, 32),
+    ]
 
 
 def close_point(clazz: str, g: dict) -> tuple:
@@ -85,6 +102,14 @@ class Driver:
         self.control_path = control_path
         self.evidence = evidence
         self.command_id = 0
+        # Seriais de transação de geometria precisam ser únicos por sessão:
+        # reutilizar 777 em duas normalizações fazia a segunda ser tratada
+        # como duplicada e a janela continuava fora da tela.
+        self.serial = 1000
+
+    def next_serial(self) -> int:
+        self.serial += 1
+        return self.serial
 
     def ctl(self, *args: str) -> None:
         subprocess.run(
@@ -107,6 +132,20 @@ class Driver:
             if window.get("appId") == app_id:
                 return window
         return None
+
+    def output_of(self, window: dict) -> dict:
+        """Output REAL da janela. `geometry` do snapshot é LOCAL ao output; o
+        ponteiro injetado no socket de controle é global ao layout, então todo
+        ponto calculado a partir da geometria precisa da origem do output."""
+        snapshot = self.snapshot() or {}
+        for output in snapshot.get("outputs", []):
+            if output.get("id") == window.get("outputId"):
+                return output
+        return {"x": 0, "y": 0, "width": 1280, "height": 800}
+
+    def point(self, window: dict, local: tuple) -> tuple:
+        output = self.output_of(window)
+        return (int(local[0] + output.get("x", 0)), int(local[1] + output.get("y", 0)))
 
     def send_command(self, command: dict) -> None:
         # ShellMessage::Command exige `id` no envelope (fw-ipc v1); sem ele o
@@ -155,6 +194,58 @@ class Driver:
             json.dump(payload, handle, indent=1)
 
 
+def normalize_window(driver: Driver, app_id: str, window: dict) -> dict:
+    """Garante uma janela operável (não maximizada, inteira dentro do output).
+    A transação setGeometry só aplica no commit do shell, então só é enviada
+    quando necessário e sempre com espera de confirmação."""
+    output = driver.output_of(window)
+    g = window["geometry"]
+    out_w = output.get("width", 1280)
+    out_h = output.get("height", 800)
+    needs_norm = (
+        window.get("maximized")
+        or g["x"] < 0 or g["y"] < 0
+        or g["x"] + g["width"] > out_w
+        or g["y"] + g["height"] > out_h
+    )
+    if not needs_norm:
+        return window
+    if window.get("maximized"):
+        driver.send_command({"type": "toggleMaximize", "window": window["id"]})
+        time.sleep(1.5)
+    target = {
+        "x": 40.0, "y": 40.0,
+        "width": float(min(900, max(320, out_w - 120))),
+        "height": float(min(600, max(240, out_h - 160))),
+    }
+    serial = driver.next_serial()
+    driver.send_command({
+        "type": "setGeometry", "serial": serial, "window": window["id"],
+        "rect": target,
+    })
+    driver.send_command({"type": "ack", "serial": serial})
+    driver.raise_window(window["id"])
+    for _ in range(60):
+        time.sleep(0.25)
+        current = driver.window(app_id)
+        if current and all(abs(current["geometry"][key] - target[key]) <= 2 for key in target):
+            return current
+    time.sleep(0.8)
+    return driver.window(app_id) or window
+
+
+def resize_points_fit(driver: Driver, window: dict, clazz: str) -> bool:
+    """Os pontos de resize precisam existir no output: se a janela passa do
+    limite, a injeção cai fora da tela e o harness mediria um falso fail."""
+    output = driver.output_of(window)
+    out_w = output.get("width", 1280)
+    out_h = output.get("height", 800)
+    return any(
+        0 <= point[0] < out_w and 0 <= point[1] < out_h
+        for point, _dx, _dy in resize_points(clazz, window["geometry"])
+    )
+
+
 def run(ipc: str, control: str, evidence: str, app_id: str, clazz: str, pid: int) -> int:
     driver = Driver(ipc, control, evidence)
     results = {"open": "fail", "move": "fail", "resize": "fail", "close": "fail"}
@@ -177,50 +268,29 @@ def run(ipc: str, control: str, evidence: str, app_id: str, clazz: str, pid: int
     driver.raise_window(window["id"])
     time.sleep(0.5)
     # Normaliza SOMENTE quando a janela não é operável como está (maximizada
-    # ou fora da tela). A transação setGeometry só aplica no commit do shell,
-    # que pode levar segundos; enviar sem necessidade cria uma corrida que
-    # move a janela no meio das operações. Quando enviada, espera confirmação.
-    window = driver.window(app_id) or window
-    g = window["geometry"]
-    needs_norm = (
-        window.get("maximized")
-        or g["x"] < 0 or g["y"] < 0
-        or g["x"] + g["width"] > 1280 or g["y"] + g["height"] > 800
-    )
-    if needs_norm:
-        if window.get("maximized"):
-            driver.send_command({"type": "toggleMaximize", "window": window["id"]})
-            time.sleep(1.5)
-        target = {"x": 40.0, "y": 40.0, "width": 900.0, "height": 600.0}
-        driver.send_command({
-            "type": "setGeometry", "serial": 777, "window": window["id"],
-            "rect": target,
-        })
-        driver.send_command({"type": "ack", "serial": 777})
-        driver.raise_window(window["id"])
-        for _ in range(60):
-            time.sleep(0.25)
-            window = driver.window(app_id)
-            if window and all(abs(window["geometry"][key] - target[key]) <= 2 for key in target):
-                break
-        time.sleep(0.8)
+    # ou fora da tela), com espera de confirmação da transação de geometria.
+    window = normalize_window(driver, app_id, driver.window(app_id) or window)
 
     # mover (+60, +40)
     window = driver.window(app_id) or window
     before = window["geometry"]
-    driver.drag(move_point(clazz, before), 60, 40)
+    driver.drag(driver.point(window, move_point(clazz, before)), 60, 40)
     after_window = driver.window(app_id)
     if after_window and moved_ok(before, after_window["geometry"], 60, 40):
         results["move"] = "ok"
     driver.save(f"{clazz}-move.json", {"before": before, "after": after_window and after_window["geometry"]})
 
-    # redimensionar (+48, +32): tenta as profundidades da zona de resize
+    # redimensionar (+48, +32): tenta as profundidades da zona de resize.
+    # Antes, garante que a alça existe no output — o move pode ter deixado a
+    # janela parcialmente fora da tela e a injeção cairia no vazio.
     window = driver.window(app_id)
+    if window and not resize_points_fit(driver, window, clazz):
+        window = normalize_window(driver, app_id, window)
     if window:
         before = window["geometry"]
         after_window = None
-        for point in resize_points(clazz, before):
-            driver.drag(point, 48, 32)
+        for point, dx, dy in resize_points(clazz, before):
+            driver.drag(driver.point(window, point), dx, dy)
             after_window = driver.window(app_id)
             if after_window and resized_ok(before, after_window["geometry"]):
                 results["resize"] = "ok"
@@ -233,7 +303,7 @@ def run(ipc: str, control: str, evidence: str, app_id: str, clazz: str, pid: int
     # fechar pelo botão da classe; fallback honesto: kill + limpeza
     window = driver.window(app_id)
     if window:
-        driver.click(close_point(clazz, window["geometry"]))
+        driver.click(driver.point(window, close_point(clazz, window["geometry"])))
         gone = False
         for _ in range(16):
             if driver.window(app_id) is None:
