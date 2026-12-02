@@ -229,7 +229,8 @@ impl Compositor {
                 // Não marcar `minimized` ainda: primeiro o compositor copia a
                 // moldura e o SDK esconde o DOM. Só no commit seguinte a janela
                 // deixa de ser desenhada, sem quadro de moldura vazia.
-                self.grab_capture_pending = Some((window.clone(), false));
+                let output = self.output_of_window_id(&window);
+                self.grab_capture_pending = Some((window.clone(), false, output));
                 self.window_geometry_targets.remove(&window);
                 tracing::info!(window, "minimize iniciado pelo shell");
             }

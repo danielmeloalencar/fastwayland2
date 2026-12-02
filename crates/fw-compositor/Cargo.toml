@@ -18,3 +18,7 @@ fw-ipc = { path = "../fw-ipc" }
 smithay = { version = "=0.7.0", default-features = false, features = ["backend_drm", "backend_gbm", "backend_libinput", "backend_session_libseat", "backend_udev", "backend_winit", "wayland_frontend", "desktop"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
+# Tema XCursor do sistema para os nomes CSS pedidos por cursor-shape-v2. Já
+# estava no Cargo.lock (via smithay-client-toolkit); virou dependência direta
+# porque o compositor é quem desenha o cursor no DRM.
+xcursor = "0.3.11"

@@ -23,6 +23,7 @@ use smithay::{
             ExportMem, Renderer, Texture,
         },
     },
+    input::pointer::CursorImageStatus,
     output::Output,
     reexports::wayland_server::Resource,
     utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
@@ -41,6 +42,9 @@ type GrabShellSource = MemoryRenderBufferRenderElement<GlesRenderer>;
 type GrabShellElement = RegionRenderElement<
     BandedElement<RelocateRenderElement<RescaleRenderElement<CropRenderElement<GrabShellSource>>>>,
 >;
+// Cursor dado por uma superfície do cliente (`wl_pointer.set_cursor`/`wp_cursor`):
+// sem recorte nem reescala, só movido para o destino com o hotspot.
+type CursorSurfaceElement = RegionRenderElement<RelocateRenderElement<ClientElement>>;
 
 /// Um elemento desenhado por faixas horizontais, sem copiar o buffer e sem
 /// duplicar IDs no damage tracker: o renderer continua vendo um elemento.
@@ -215,6 +219,7 @@ render_elements! {
     GrabShell=GrabShellElement,
     Mirror=MirrorElement,
     RoundedClient=BandedElement<ClientElement>,
+    Cursor=CursorSurfaceElement,
 }
 
 fn logical_rect(rect: Rect) -> Rectangle<i32, Logical> {
@@ -493,13 +498,118 @@ fn shell_region_element(
     }))
 }
 
+/// A cópia da moldura pertence ao output onde a janela está. Com dois outputs,
+/// o primeiro a compor não pode consumir a pendência do outro: a página daquele
+/// output não tem a região da janela, a origem do recorte sai `0×0` e nada é
+/// desenhado durante o arrasto — a decoração some e mostra a cor de limpeza
+/// (Gate G1: kate em DP-3 com a cópia consumida pelo output composto primeiro).
+fn grab_pending_for(
+    pending: &Option<(String, bool, String)>,
+    output_name: &str,
+) -> Option<(String, bool)> {
+    pending
+        .as_ref()
+        .filter(|(_, _, owner)| owner == output_name)
+        .map(|(window, from_grab, _)| (window.clone(), *from_grab))
+}
+
+/// Cursor do ponteiro, desenhado pelo compositor. Vai no índice 0 da lista:
+/// a lista é front-to-back e o renderizador percorre de trás para frente, então
+/// o primeiro item é o último a ser pintado — o ponteiro por cima de tudo.
+///
+/// `None` quando o ponteiro não está sobre este output, quando o cliente pediu
+/// `Hidden` ou quando o tema XCursor não tem o ícone. No DRM não existe cursor
+/// do sistema; no winit o cursor é do host, por isso o caller decide.
+fn pointer_cursor_element(
+    state: &mut Compositor,
+    renderer: &mut GlesRenderer,
+    output: &Output,
+) -> Result<Option<FwRenderElement>, Box<dyn Error>> {
+    let Some(pointer) = state.seat.get_pointer() else {
+        return Ok(None);
+    };
+    let Some(output_geo) = state.space.output_geometry(output) else {
+        return Ok(None);
+    };
+    let local = pointer.current_location() - output_geo.loc.to_f64();
+    if local.x < 0.0
+        || local.y < 0.0
+        || local.x >= f64::from(output_geo.size.w)
+        || local.y >= f64::from(output_geo.size.h)
+    {
+        return Ok(None);
+    }
+    let scale = Scale::from(output.current_scale().fractional_scale());
+    match state.cursor_image.clone() {
+        CursorImageStatus::Hidden => Ok(None),
+        CursorImageStatus::Named(icon) => {
+            let Some(image) = state.cursor_theme.image_for(icon, scale.x) else {
+                return Ok(None);
+            };
+            let buffer = image.buffer.clone();
+            // O buffer do tema está em pixels físicos; as rectângulos daqui são
+            // lógicos, por isso tudo é dividido pela escala do output.
+            let width = f64::from(image.size.w) / scale.x;
+            let height = f64::from(image.size.h) / scale.x;
+            let destination = Rect {
+                x: local.x - f64::from(image.hotspot.x) / scale.x,
+                y: local.y - f64::from(image.hotspot.y) / scale.x,
+                width,
+                height,
+            };
+            let source = Rect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            };
+            let element = memory_region_element(
+                renderer,
+                output,
+                state.cursor_element_id.clone(),
+                &buffer,
+                source,
+                destination,
+                None,
+            )?;
+            Ok(element.map(FwRenderElement::GrabShell))
+        }
+        CursorImageStatus::Surface(surface) => {
+            let base = with_states(&surface, |states| {
+                WaylandSurfaceRenderElement::from_surface(
+                    renderer,
+                    &surface,
+                    states,
+                    Point::<f64, Physical>::from((0.0, 0.0)),
+                    1.0,
+                    Kind::Unspecified,
+                )
+            })?;
+            let Some(base) = base else {
+                return Ok(None);
+            };
+            let destination =
+                (local - state.cursor_hotspot.to_f64()).to_physical_precise_round(scale);
+            let relocated =
+                RelocateRenderElement::from_element(base, destination, Relocate::Absolute);
+            Ok(Some(FwRenderElement::Cursor(RegionRenderElement {
+                id: state.cursor_element_id.clone(),
+                inner: relocated,
+            })))
+        }
+    }
+}
+
 /// Copia a página WebKit no início do grab, antes de o SDK esconder a moldura.
 /// A cópia é feita da textura já commitada: nem o ponteiro nem o DOM precisam
 /// esperar um novo commit para que a moldura continue visível durante o movimento.
 pub fn capture_grab_shell(state: &mut Compositor, renderer: &mut GlesRenderer, output: &Output) {
-    let Some((window, from_grab)) = state.grab_capture_pending.take() else {
+    let output_name = output.name();
+    let Some((window, from_grab)) = grab_pending_for(&state.grab_capture_pending, &output_name)
+    else {
         return;
     };
+    state.grab_capture_pending = None;
     // Congela a origem do crop nos retângulos publicados AGORA: durante o
     // resize o committed_regions anda com a geometria alvo, mas a cópia só
     // tem pixels até este tamanho.
@@ -883,7 +993,7 @@ fn grab_shell_region_element(
     else {
         return Ok(None);
     };
-    memory_region_element(
+    shell_memory_region_element(
         state,
         renderer,
         output,
@@ -895,10 +1005,9 @@ fn grab_shell_region_element(
     )
 }
 
-/// Recorta um buffer de memória (cópia congelada) para um retângulo lógico do
-/// output. Usado tanto pela moldura do grab quanto pelo fundo limpo do resize.
+/// Região de memória cujo id vive no mapa das regiões do shell.
 #[allow(clippy::too_many_arguments)]
-fn memory_region_element(
+fn shell_memory_region_element(
     state: &mut Compositor,
     renderer: &mut GlesRenderer,
     output: &Output,
@@ -908,12 +1017,38 @@ fn memory_region_element(
     destination: Rect,
     shell_round: Option<(f64, CornerMask)>,
 ) -> Result<Option<GrabShellElement>, Box<dyn Error>> {
-    let scale = Scale::from(output.current_scale().fractional_scale());
     let id = state
         .shell_region_ids
         .entry(key.to_string())
         .or_insert_with(Id::new)
         .clone();
+    memory_region_element(
+        renderer,
+        output,
+        id,
+        buffer,
+        source,
+        destination,
+        shell_round,
+    )
+}
+
+/// Recorta um buffer de memória (cópia congelada) para um retângulo lógico do
+/// output. Usado pela moldura do grab, pelo fundo limpo do resize e pelo
+/// cursor do ponteiro. O id vem de fora: cada uso precisa de uma identidade
+/// estável no damage tracker, e só as regiões do shell vivem no mapa que é
+/// podado a cada quadro.
+#[allow(clippy::too_many_arguments)]
+fn memory_region_element(
+    renderer: &mut GlesRenderer,
+    output: &Output,
+    id: Id,
+    buffer: &MemoryRenderBuffer,
+    source: Rect,
+    destination: Rect,
+    shell_round: Option<(f64, CornerMask)>,
+) -> Result<Option<GrabShellElement>, Box<dyn Error>> {
+    let scale = Scale::from(output.current_scale().fractional_scale());
     let base = MemoryRenderBufferRenderElement::from_buffer(
         renderer,
         Point::<f64, Physical>::from((0.0, 0.0)),
@@ -1070,7 +1205,27 @@ fn apply_pending_minimize(state: &mut Compositor) {
 }
 
 /// Monta a cena na ordem em que os backends esperam: front-to-back.
+///
+/// `include_cursor` coloca o ponteiro no topo da lista. Só o DRM o quer: lá não
+/// existe cursor do sistema. No winit o host já desenha o seu, e desenhar o
+/// nosso daria dois cursores sobrepostos.
 pub fn build_elements_for_output(
+    state: &mut Compositor,
+    renderer: &mut GlesRenderer,
+    output: &Output,
+    include_cursor: bool,
+) -> Result<Vec<FwRenderElement>, Box<dyn Error>> {
+    let mut elements = scene_elements_for_output(state, renderer, output)?;
+    if include_cursor {
+        if let Some(cursor) = pointer_cursor_element(state, renderer, output)? {
+            // Índice 0 numa lista front-to-back: é o último a ser pintado.
+            elements.insert(0, cursor);
+        }
+    }
+    Ok(elements)
+}
+
+fn scene_elements_for_output(
     state: &mut Compositor,
     renderer: &mut GlesRenderer,
     output: &Output,
@@ -1489,7 +1644,7 @@ pub fn build_elements_for_output(
                 // Resize SSD: o commit do WebKit ainda pode conter a moldura e
                 // a sombra antigas. O fundo limpo (página sem a janela) mostra
                 // o papel de parede real nas faixas expostas pelo encolhimento.
-                if let Some(element) = memory_region_element(
+                if let Some(element) = shell_memory_region_element(
                     state, renderer, output, &key, buffer, piece, piece, None,
                 )? {
                     elements.push(FwRenderElement::GrabShell(element));
@@ -1511,8 +1666,9 @@ pub fn build_elements_for_output(
 #[cfg(test)]
 mod tests {
     use super::{
-        client_corner_mask, damage_for_dst, frame_samples, outer_corners, push_coverage,
-        rounded_bands, samples_match, subtract, BandedElement, CornerMask, ALL_CORNERS,
+        client_corner_mask, damage_for_dst, frame_samples, grab_pending_for, outer_corners,
+        push_coverage, rounded_bands, samples_match, subtract, BandedElement, CornerMask,
+        ALL_CORNERS,
     };
     use fw_ipc::messages::Rect;
     use smithay::{
@@ -1523,6 +1679,19 @@ mod tests {
         },
         utils::{Point, Rectangle, Scale},
     };
+
+    #[test]
+    fn pendencia_de_copia_serve_o_output_da_janela() {
+        let pending = Some(("wl_surface@22".to_string(), true, "DP-3".to_string()));
+        assert_eq!(
+            grab_pending_for(&pending, "DP-3"),
+            Some(("wl_surface@22".to_string(), true))
+        );
+        // O outro output composto primeiro não pode consumir a pendência: a
+        // página dele não tem a região da janela e a origem sairia 0×0.
+        assert_eq!(grab_pending_for(&pending, "HDMI-A-1"), None);
+        assert_eq!(grab_pending_for(&None, "DP-3"), None);
+    }
 
     #[test]
     fn coverage_of_a_rounded_piece_leaves_the_corner_wedges_to_the_background() {

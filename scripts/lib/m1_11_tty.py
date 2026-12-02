@@ -67,6 +67,11 @@ def markers(text: str) -> dict:
     host_lines = re.findall(r"fw-shell-host iniciado pelo compositor[^\n]*", text)
     removed = re.findall(r"fw_compositor::drm: output removido no hotplug[^\n]*", text)
     added = re.findall(r"fw_compositor::drm: output adicionado no hotplug[^\n]*", text)
+    # O ponteiro é desenhado pelo compositor (no DRM não existe cursor do
+    # sistema). Cada ícone carregado do tema é uma prova de que o elemento foi
+    # montado; "tema XCursor sem este cursor" é o defeito correspondente.
+    cursor_loads = re.findall(r"fw_compositor::cursor: cursor do tema carregado[^\n]*", text)
+    cursor_missing = re.findall(r"fw_compositor::cursor: tema XCursor sem este cursor[^\n]*", text)
     return {
         "scanouts": len(_field(scanout_lines, "crtc")),
         "hosts": len(host_lines),
@@ -74,7 +79,20 @@ def markers(text: str) -> dict:
         "host_output_count": len(_field(host_lines, "output")),
         "hotplug_removed": len(removed),
         "hotplug_added": len(added),
+        "cursor_loads": len(cursor_loads),
+        "cursor_missing": len(cursor_missing),
     }
+
+
+def cursor_status(report: dict) -> str:
+    """`ok` quando o compositor carregou pelo menos um cursor do tema e nenhum
+    ícone pedido ficou sem correspondência. `fail` é o defeito reportado no
+    Gate G1: ponteiro invisível na sessão DRM."""
+    if report["cursor_loads"] == 0:
+        return "fail"
+    if report["cursor_missing"]:
+        return "partial"
+    return "ok"
 
 
 def hotplug_status(report: dict) -> str:
@@ -226,6 +244,7 @@ def main(argv: list) -> int:
         report = markers(log_text(argv[2]))
         _emit(report)
         print(f"hotplug={hotplug_status(report)}")
+        print(f"cursor={cursor_status(report)}")
         return 0
     if mode == "host-pids" and len(argv) == 3:
         for pid in host_pids(proc_entries(), argv[2], {os.getpid(), os.getppid()}):

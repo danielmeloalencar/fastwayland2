@@ -408,6 +408,10 @@ start_case() {
   if [[ -n "${LIBSEAT_BACKEND:-}" ]]; then
     backend_env+=("LIBSEAT_BACKEND=$LIBSEAT_BACKEND")
   fi
+  # O verde claro era o fundo padrão do compositor; hoje é só a evidência
+  # visual deste ensaio ("os dois monitores verdes"), então ele é pedido
+  # explicitamente em vez de depender do padrão do código.
+  backend_env+=("FW_DRM_CLEAR_COLOR=${FW_DRM_CLEAR_COLOR:-1fbf1f}")
   setsid env "${backend_env[@]}" "${client_env[@]}" \
     RUST_LOG=fw_compositor=debug,smithay=info,smithay::backend::drm::device::atomic=debug,smithay::backend::session=debug,libseat=info \
     "${trace[@]}" "$BIN" --backend drm --control-socket "$CURRENT_CONTROL" \

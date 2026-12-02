@@ -161,6 +161,14 @@ pub fn init_winit(
     if ignore_real_input {
         tracing::info!("input real do aninhado ignorado (FW_COMPOSITOR_IGNORE_REAL_INPUT)");
     }
+    // O cursor do compositor é obrigatório no DRM (não existe cursor do
+    // sistema lá); no aninhado quem o desenha é o hospedeiro. Nos harnesses,
+    // porém, o cursor hospedeiro não entra no framebuffer da janela — e a
+    // evidência em PPM precisa do nosso para provar que ele é desenhado.
+    let draw_cursor = std::env::var_os("FW_COMPOSITOR_DRAW_CURSOR").is_some();
+    if draw_cursor {
+        tracing::info!("cursor do compositor desenhado no aninhado (FW_COMPOSITOR_DRAW_CURSOR)");
+    }
     let mut redraws = 0_u64;
 
     event_loop
@@ -189,8 +197,9 @@ pub fn init_winit(
                     let capture_size = (damage.size.w, damage.size.h).into();
                     match backend.bind() {
                         Ok((renderer, mut framebuffer)) => {
-                            match crate::scene::build_elements_for_output(state, renderer, &output)
-                            {
+                            match crate::scene::build_elements_for_output(
+                                state, renderer, &output, draw_cursor,
+                            ) {
                                 Ok(elements) => {
                                     match damage_tracker.render_output(
                                         renderer,

@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 
 from m1_11_level1 import Driver  # type: ignore[import-not-found]
 from m1_11_tty import (  # type: ignore[import-not-found]
+    cursor_status,
     elapsed_ms,
     host_pids,
     hotplug_status,
@@ -62,11 +63,29 @@ class MarkersTest(unittest.TestCase):
             '2026-12-01T00:00:02Z INFO fw_compositor::shell: fw-shell-host iniciado pelo compositor output=HDMI-A-1',
             '2026-12-01T00:00:03Z INFO fw_compositor::drm: output removido no hotplug output=HDMI-A-1',
             '2026-12-01T00:00:04Z INFO fw_compositor::drm: output adicionado no hotplug output=HDMI-A-1',
+            '2026-12-01T00:00:05Z INFO fw_compositor::cursor: cursor do tema carregado theme=Adwaita cursor="default" frames=1',
         ]
     )
 
     def test_counts_distinct_crtcs(self) -> None:
         self.assertEqual(markers(self.LOG)["scanouts"], 2)
+
+    def test_cursor_do_compositor_e_prova_de_ponteiro_visivel(self) -> None:
+        report = markers(self.LOG)
+        self.assertEqual(report["cursor_loads"], 1)
+        self.assertEqual(report["cursor_missing"], 0)
+        self.assertEqual(cursor_status(report), "ok")
+
+    def test_sem_cursor_e_o_defeito_reportado_no_g1(self) -> None:
+        sem_cursor = "\n".join(self.LOG.splitlines()[:-1])
+        self.assertEqual(markers(sem_cursor)["cursor_loads"], 0)
+        self.assertEqual(cursor_status(markers(sem_cursor)), "fail")
+
+    def test_icone_sem_correspondencia_e_partial(self) -> None:
+        text = self.LOG + '\n2026-12-01T00:00:06Z WARN fw_compositor::cursor: tema XCursor sem este cursor cursor="wait"'
+        report = markers(text)
+        self.assertEqual(report["cursor_missing"], 1)
+        self.assertEqual(cursor_status(report), "partial")
 
     def test_hosts_per_output(self) -> None:
         report = markers(self.LOG)

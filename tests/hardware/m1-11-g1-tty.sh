@@ -294,6 +294,10 @@ mark "hotplug=$hotplug"
 mark "scanouts=$scanouts"
 mark "shell_hosts=$hosts"
 mark "shell_host_outputs=$host_outputs"
+# Ponteiro visível é parte do aceite: na sessão de 2026-12-01 ele não apareceu
+# em nenhum quadro, porque nada no compositor desenhava o cursor no DRM.
+mark "cursor=$cursor"
+if [[ "$cursor" == "fail" ]]; then fail=1; fi
 if [[ "$REQUIRE_TWO" == "1" && "$hotplug" != "ok" ]]; then fail=1; fi
 # Conta outputs distintos, não linhas de log: o restart deliberado abaixo (ou
 # um hotplug) adiciona linhas sem criar um novo output. Dois CRTCs ativos são

@@ -7,7 +7,7 @@ use fw_ipc::{
 use smithay::{
     backend::renderer::element::memory::MemoryRenderBuffer,
     desktop::{PopupManager, Space, Window, WindowSurfaceType},
-    input::{keyboard::XkbConfig, Seat, SeatState},
+    input::{keyboard::XkbConfig, pointer::CursorImageStatus, Seat, SeatState},
     reexports::{
         calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
         wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeDefaultMode,
@@ -115,9 +115,13 @@ pub struct Compositor {
     /// Geometria do cliente no instante em que cada região DOM foi publicada.
     /// A diferença para a posição atual move a moldura junto durante um grab.
     pub shell_region_window_geometries: HashMap<String, GeometryRect>,
-    /// Janela cuja moldura precisa ser copiada no próximo quadro. O sinalizador
-    /// distingue um grab (evento `grab`/`snapshot`) de um minimize (`frameCaptured`).
-    pub grab_capture_pending: Option<(String, bool)>,
+    /// Janela cuja moldura precisa ser copiada no próximo quadro, com o output
+    /// dela e o sinalizador que distingue um grab (evento `grab`/`snapshot`) de
+    /// um minimize (`frameCaptured`). O output é obrigatório: com dois outputs,
+    /// o primeiro a compor não pode consumir a pendência do outro — a página
+    /// errada dá origem de recorte `0×0` e a decoração some durante o arrasto
+    /// (visto no Gate G1 com kate em DP-3).
+    pub grab_capture_pending: Option<(String, bool, String)>,
     /// Pixels da página no instante em que o grab começou.
     pub grab_shell_snapshot: Option<GrabShellSnapshot>,
     /// Handshake do fundo limpo no resize com decoração do servidor.
@@ -171,8 +175,17 @@ pub struct Compositor {
     /// Global wp_cursor_shape_manager_v1; clientes informam o formato do cursor.
     #[allow(dead_code)]
     pub cursor_shape_state: CursorShapeManagerState,
-    /// Último formato pedido por um cliente (observação/política do shell).
-    pub cursor_shape: Option<String>,
+    /// O que o cliente pediu para desenhar no ponteiro (superfície, nome CSS ou
+    /// nada). No DRM não existe cursor do sistema: o compositor é o único que
+    /// pode desenhá-lo, e é isso que `scene::pointer_cursor_element` faz.
+    pub cursor_image: CursorImageStatus,
+    /// Hotspot declarado pela superfície de cursor, em coordenadas lógicas.
+    pub cursor_hotspot: Point<i32, Logical>,
+    /// Tema XCursor do sistema para os nomes CSS (`XCURSOR_THEME`/`XCURSOR_SIZE`).
+    pub cursor_theme: crate::cursor::Theme,
+    /// Identidade estável do elemento do cursor no damage tracker: sem ela cada
+    /// quadro apresentaria o ponteiro como um elemento novo.
+    pub cursor_element_id: smithay::backend::renderer::element::Id,
     pub data_device_state: DataDeviceState,
     pub popups: PopupManager,
     pub seat: Seat<Self>,
@@ -253,7 +266,10 @@ impl Compositor {
             _output_manager_state: output_manager_state,
             seat_state,
             cursor_shape_state,
-            cursor_shape: None,
+            cursor_image: CursorImageStatus::default_named(),
+            cursor_hotspot: Point::from((0, 0)),
+            cursor_theme: crate::cursor::Theme::from_env(),
+            cursor_element_id: smithay::backend::renderer::element::Id::new(),
             data_device_state,
             popups: PopupManager::default(),
             seat,
@@ -327,6 +343,21 @@ impl Compositor {
     /// Verdadeiro para qualquer superfície de shell já registrada.
     pub fn is_shell_surface(&self, surface: &WlSurface) -> bool {
         self.shell_surfaces.values().any(|entry| entry == surface)
+    }
+
+    /// Output real da janela pelo id da superfície raiz. Os pedidos que chegam
+    /// sem a [`Window`] (minimize por comando, minimize do xdg-shell) precisam
+    /// dele para marcar a pendência de cópia no output certo.
+    pub fn output_of_window_id(&self, window_id: &str) -> String {
+        self.space
+            .elements()
+            .find(|window| {
+                window
+                    .toplevel()
+                    .is_some_and(|toplevel| toplevel.wl_surface().id().to_string() == window_id)
+            })
+            .map(|window| self.window_output_id(window))
+            .unwrap_or_else(|| self.primary_output_id())
     }
 
     /// Output ao qual a superfície de shell está associada.

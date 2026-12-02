@@ -125,6 +125,35 @@ fn libseat_backend() -> String {
     std::env::var("LIBSEAT_BACKEND").unwrap_or_else(|_| "auto".to_string())
 }
 
+/// Cor com que o CRTC limpa o quadro antes de compor.
+///
+/// Num desktop em funcionamento ela não deveria aparecer — a página do shell
+/// cobre o output inteiro — mas o que uma faixa exposta mostra é exatamente o
+/// que deixou de ser pintado, por isso ela importa. O verde claro usado desde
+/// a M1-08 era instrumentação ("o CRTC está desenhando"); num desktop real é
+/// um defeito à vista. O padrão é um escuro neutro, e os ensaios de DRM que
+/// ainda usam verde como evidência visual explicitam `FW_DRM_CLEAR_COLOR`.
+pub fn clear_color() -> [f32; 4] {
+    std::env::var("FW_DRM_CLEAR_COLOR")
+        .ok()
+        .and_then(|value| parse_hex_color(&value))
+        .unwrap_or([0.045, 0.055, 0.07, 1.0])
+}
+
+/// `#rrggbb` (com ou sem `#`). Alfa sempre 1: a cor de limpeza é opaca.
+fn parse_hex_color(value: &str) -> Option<[f32; 4]> {
+    let value = value.trim().trim_start_matches('#');
+    if value.len() != 6 {
+        return None;
+    }
+    let mut channels = [0.0f32; 3];
+    for (index, channel) in channels.iter_mut().enumerate() {
+        let byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+        *channel = f32::from(byte) / 255.0;
+    }
+    Some([channels[0], channels[1], channels[2], 1.0])
+}
+
 /// Output gerenciado pelo backend, com o global para poder removê-lo no hotplug.
 pub struct ManagedOutput {
     name: String,
@@ -205,16 +234,21 @@ impl DrmBackend {
             let Some(output) = self.dm_outputs.get(&crtc).cloned() else {
                 return Ok(());
             };
-            let elements = build_elements_for_output(&mut data.state, &mut self.renderer, &output)?;
+            let elements =
+                build_elements_for_output(&mut data.state, &mut self.renderer, &output, true)?;
             let Some(scanout) = self.scanout_outputs.get_mut(&crtc) else {
                 return Ok(());
             };
             let rendered = scanout.render_frame(
                 &mut self.renderer,
                 &elements,
-                // Verde claro também no fundo: nos dois monitores o que não
-                // estiver coberto pelo cliente ainda mostra que o CRTC desenha.
-                [0.12, 0.75, 0.12, 1.0],
+                // Cor de limpeza do CRTC. Num desktop ela não devia aparecer:
+                // a página do shell cobre o output inteiro. O verde claro era a
+                // instrumentação da M1-08 ("o CRTC desenha"); num desktop real
+                // é um defeito visível, então o padrão é escuro neutro e os
+                // ensaios que usam verde como evidência explicitam
+                // `FW_DRM_CLEAR_COLOR`.
+                clear_color(),
                 FrameFlags::DEFAULT,
             )?;
             if rendered.is_empty {
@@ -237,7 +271,7 @@ impl DrmBackend {
                         &mut self.renderer,
                         &elements,
                         size,
-                        [0.12, 0.75, 0.12, 1.0],
+                        clear_color(),
                         &path,
                     ) {
                         tracing::error!(%error, output = output.name(), "falha ao capturar série DRM");
@@ -1111,6 +1145,19 @@ mod tests {
     use super::{errno_of, error_chain, is_temporary_drm_error};
     use smithay::backend::{drm::DrmError, SwapBuffersError};
     use std::io::{self, ErrorKind};
+
+    #[test]
+    fn cor_de_limpeza_vem_de_um_hex_explicito() {
+        use super::parse_hex_color;
+        let green = parse_hex_color("#1fbf1f").expect("verde do ensaio M1-08");
+        assert!((green[0] - 31.0 / 255.0).abs() < 1e-6);
+        assert!((green[1] - 191.0 / 255.0).abs() < 1e-6);
+        assert!((green[2] - 31.0 / 255.0).abs() < 1e-6);
+        assert_eq!(green[3], 1.0);
+        assert_eq!(parse_hex_color("1fbf1f"), parse_hex_color("#1FBF1F"));
+        assert_eq!(parse_hex_color("1f"), None);
+        assert_eq!(parse_hex_color("zzzzzz"), None);
+    }
 
     #[test]
     fn outputs_sao_distribuidos_lado_a_lado() {

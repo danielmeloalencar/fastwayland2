@@ -306,7 +306,8 @@ impl XdgShellHandler for Compositor {
     fn minimize_request(&mut self, surface: ToplevelSurface) {
         self.emit_window_request(&surface, WireRequest::Minimize);
         let id = surface.wl_surface().id().to_string();
-        self.grab_capture_pending = Some((id, false));
+        let output = self.output_of_window_id(&id);
+        self.grab_capture_pending = Some((id, false, output));
         // xdg-shell não tem estado `minimized`, mas exige o configure de ack.
         surface.send_configure();
     }
@@ -464,7 +465,7 @@ impl Compositor {
         // engolia o próximo clique (observado no nível 1 do G1: resize após
         // move). Os motions continuam isolados pelo grab (handle.motion None).
         pointer.set_grab(self, grab, serial, Focus::Keep);
-        self.grab_capture_pending = Some((window_id.clone(), true));
+        self.grab_capture_pending = Some((window_id.clone(), true, output_id.clone()));
         self.grab_shell_snapshot = None;
         self.resize_capture = (kind == GrabKind::Resize).then(|| crate::state::ResizeCapture {
             window: window_id.clone(),
@@ -575,7 +576,7 @@ impl Compositor {
         // o intervalo em que a moldura fica escondida: o compositor captura a
         // página sem ela e usa esse fundo limpo nas faixas expostas pelo
         // encolhimento (sem rastro da moldura/sombra antigas).
-        self.grab_capture_pending = Some((window_id.to_owned(), true));
+        self.grab_capture_pending = Some((window_id.to_owned(), true, output_id.clone()));
         self.grab_shell_snapshot = None;
         self.resize_capture = (kind == GrabKind::Resize).then(|| crate::state::ResizeCapture {
             window: window_id.to_owned(),

@@ -1,6 +1,7 @@
 mod capture;
 mod config;
 mod control;
+mod cursor;
 mod drm;
 mod geometry;
 mod grab;
